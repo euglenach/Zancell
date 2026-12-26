@@ -94,7 +94,7 @@ internal sealed class DeviceMonitor
                 source.Accept(samples, started, source == mouse ? _lostLinks : null);
                 if (source == mouse) _lostLinks?.Clear();
                 publish(audio.Rows.Concat(mouse.Rows).OrderByDescending(d => d.Connection == LinkState.Connected)
-                    .ThenBy(d => d.Transport).ThenBy(d => d.Name, StringComparer.Ordinal).Take(128).ToArray());
+                    .ThenBy(d => d.Transport != Transport.Bluetooth).ThenBy(d => d.Name, StringComparer.Ordinal).Take(128).ToArray());
             }
         }
     }
@@ -127,10 +127,19 @@ internal sealed class DeviceMonitor
             }
 
             bool retry = unique.Values.Any(d => d.Connection != LinkState.Disconnected && d.Percent == null);
+            bool checkCharge = false;
             foreach (Device previous in Rows)
             {
                 if (unique.TryGetValue(previous.Id, out var d))
-                    unique[d.Id] = d.WithPrevious(lostLinks?.Contains(d.Id) == true ? null : previous);
+                {
+                    // The first report on a new path can still carry the last charging bit.
+                    // Keep the measured level and check once, even without another USB event.
+                    if (d.Transport != previous.Transport && d.Kind == DeviceKind.Mouse &&
+                        d.Connection == LinkState.Connected && d.Charging.HasValue && d.Charging == previous.Charging)
+                        checkCharge = true;
+                    unique[d.Id] = d.WithPrevious(d.Transport == Transport.Receiver && lostLinks?.Contains(d.Id) == true
+                        ? null : previous);
+                }
                 else unique.Add(previous.Id, previous with
                     { Connection = LinkState.Disconnected, Percent = null, Charging = null, ObservedAt = null, Stale = false });
             }
@@ -143,7 +152,7 @@ internal sealed class DeviceMonitor
                 1 => 5, 2 => 15, 3 => 30, 4 => 60, 5 => 120, 6 => 300,
                 _ => Rows.Any(d => d.Connection != LinkState.Disconnected) ? 60 : 300
             };
-            Due = now + seconds * 1000L;
+            Due = now + (checkCharge ? 5 : seconds) * 1000L;
         }
 
         // Windows can report a connected HFP endpoint with a previous session's battery.

@@ -1,7 +1,7 @@
 namespace Zancell.Core;
 
 public enum DeviceKind { Other, Headphones, Mouse, Keyboard }
-public enum Transport { Bluetooth, Receiver }
+public enum Transport { Bluetooth, Receiver, Wired }
 public enum LinkState { Unknown, Connected, Disconnected }
 
 public sealed record Device(
@@ -16,7 +16,7 @@ public sealed record Device(
         if (Connection == LinkState.Disconnected)
             return this with { Percent = null, Charging = null, Stale = false, ObservedAt = null };
 
-        if (Percent != null || previous?.Id != Id || previous.Percent == null ||
+        if (Percent != null || previous?.Id != Id || previous.Transport != Transport || previous.Percent == null ||
             previous.Connection == LinkState.Disconnected) return this;
 
         return this with { Percent = previous.Percent, Stale = true, Charging = null, ObservedAt = previous.ObservedAt };

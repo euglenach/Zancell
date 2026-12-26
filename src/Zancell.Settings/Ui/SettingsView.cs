@@ -45,8 +45,12 @@ internal sealed partial class SettingsView(SettingsModel model) : IDisposable
         DeviceKind.Keyboard => Glyph.Keyboard, _ => Glyph.Other
     };
     private string Pair(string a, string b) => T.Format(nameof(Strings.DeviceStatus), a, b);
-    private string Link(Indicator item) => T[item.Device.Transport == Transport.Bluetooth
-        ? nameof(Strings.Bluetooth) : nameof(Strings.Receiver)];
+    private string Link(Indicator item) => T[item.Device.Transport switch
+    {
+        Transport.Bluetooth => nameof(Strings.Bluetooth),
+        Transport.Wired => nameof(Strings.Wired),
+        _ => nameof(Strings.Receiver)
+    }];
     private string Label(Indicator item) => item.Options.Name ?? (model.Demo ? T.Kind(item.Device.Kind) : item.Device.Name);
     private SKColor LevelColor(Indicator item) => item.Device.Stale ? C.Muted :
         item.Low ? C.Warning : item.Options.Color == Accent.Auto ? C.Ink : Palette.Swatch(item.Options.Color, IsLight);

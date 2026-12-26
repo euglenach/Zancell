@@ -186,8 +186,8 @@ internal static class Program
         void Report(Device[] devices)
         {
             foreach (var row in devices)
-                if (row.Transport == Transport.Receiver)
-                    Trace($"Receiver {row.Connection} percent={row.Percent} stale={row.Stale}");
+                if (row.Transport is Transport.Receiver or Transport.Wired)
+                    Trace($"{row.Transport} {row.Connection} percent={row.Percent} stale={row.Stale} charging={row.Charging}");
         }
         try { await new DeviceMonitor().RunAsync(Report, stop.Token, Trace); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }

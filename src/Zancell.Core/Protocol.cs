@@ -15,7 +15,7 @@ public enum Problem { None, Invalid, Conflict, ReadOnly, SaveFailed, Incompatibl
 
 public sealed record Message(MessageType Type)
 {
-    public const int Version = 3;
+    public const int Version = 4;
     public static Message Hello => new(MessageType.GetSnapshot) { AppVersion = AppBuild.Version };
     [JsonRequired] public int ProtocolVersion { get; init; } = Version;
     public string? AppVersion { get; init; }

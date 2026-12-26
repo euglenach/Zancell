@@ -8,6 +8,68 @@ public sealed class ReceiverTests
     private static readonly Device Empty = new("m", "test", DeviceKind.Mouse, Transport.Receiver, LinkState.Unknown);
 
     [Fact]
+    public async Task PairingReadMatchesTheWiredSerialOnlyForTheCorrectReceiverAndSlot()
+    {
+        using var request = new MemoryStream();
+        using var replies = new MemoryStream();
+        byte[] valid = [0x11, 0xff, 0x83, 0xb5, 0x30, 0x01, 0xab, 0xcd, 0xef, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        for (int index = 0; index < 5; index++)
+        {
+            byte[] noise = valid.ToArray();
+            noise[index] ^= 1;
+            noise[5] = 0x55;
+            replies.Write(noise);
+        }
+        replies.Write(valid);
+        replies.Position = 0;
+        uint? paired = await Lightspeed.ReadPairedUnitAsync(request, replies, CancellationToken.None);
+        Assert.Equal(new byte[] { 0x10, 0xff, 0x83, 0xb5, 0x30, 0, 0 }, request.ToArray());
+        Assert.True(Lightspeed.TryWiredUnit(@"USB\VID_046D&PID_C09A\01aBcDeF", out var unit));
+        Assert.Equal(0x01abcdefu, unit);
+        Assert.Equal(unit, paired);
+        Assert.True(Lightspeed.TryWiredUnit(@"USB\VID_046D&PID_C09A\01ABCDF0", out var other));
+        Assert.NotEqual(other, paired);
+    }
+
+    [Theory]
+    [InlineData(@"USB\VID_046D&PID_C09A\00000000")]
+    [InlineData(@"USB\VID_046D&PID_C09A\FFFFFFFF")]
+    [InlineData(@"USB\VID_046D&PID_C09A\ZZZZZZZZ")]
+    [InlineData(@"USB\VID_046D&PID_C09A\1234567")]
+    [InlineData(@"USB\VID_046D&PID_C09A\123456789")]
+    [InlineData(@"USB\VID_046D&PID_C09A&MI_02\12345678")]
+    [InlineData(@"USB\VID_046D&PID_C543\12345678")]
+    [InlineData(@"USB\VID_1234&PID_C09A\12345678")]
+    public void OtherProductsAndInvalidSerialsDoNotMatchTheCable(string instance) =>
+        Assert.False(Lightspeed.TryWiredUnit(instance, out _));
+
+    [Theory]
+    [InlineData(0, 20)]
+    [InlineData(255, 20)]
+    [InlineData(1, 9)]
+    public async Task PairingRejectsUnknownOrIncompleteSerials(int value, int length)
+    {
+        using var request = new MemoryStream();
+        byte[] data = new byte[length];
+        new byte[] { 0x11, 0xff, 0x83, 0xb5, 0x30 }.CopyTo(data, 0);
+        data.AsSpan(5, 4).Fill((byte)value);
+        using var replies = new MemoryStream(data);
+        Assert.Null(await Lightspeed.ReadPairedUnitAsync(request, replies, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task PairingTimeoutIsBoundedAndCallerCancellationPropagates()
+    {
+        using var request = new MemoryStream();
+        using var replies = new SilentReceiver();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Assert.Null(await Lightspeed.ReadPairedUnitAsync(request, replies, limit.Token));
+        await limit.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Lightspeed.ReadPairedUnitAsync(request, replies, limit.Token));
+    }
+
+    [Fact]
     public void LinkEventsAreDeduplicatedAndRestrictedToTheVerifiedMouse()
     {
         int count = 0;

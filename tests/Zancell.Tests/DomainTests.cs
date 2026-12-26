@@ -227,7 +227,8 @@ public sealed class DomainTests
     {
         using var buffer = new MemoryStream();
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        var msg = new Message(MessageType.Snapshot) { Devices = [A, B with { Percent = null }], Settings = new() };
+        var cable = new Device("mouse", "マウス", DeviceKind.Mouse, Transport.Wired, LinkState.Connected, 33, true);
+        var msg = new Message(MessageType.Snapshot) { Devices = [A, B with { Percent = null }, cable], Settings = new() };
         await Protocol.WriteAsync(buffer, msg, cancel.Token);
         buffer.Position = 0;
         Message actual = await Protocol.ReadAsync(buffer, cancel.Token);

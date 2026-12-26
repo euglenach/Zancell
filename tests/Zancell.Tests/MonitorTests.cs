@@ -278,8 +278,79 @@ public sealed class MonitorTests
         Assert.Equal(3, receiver.Requests);
     }
 
+    [Theory]
+    [InlineData(0, 0, false)]
+    [InlineData(33, 1, true)]
+    [InlineData(42, 2, true)]
+    [InlineData(100, 3, false)]
+    [InlineData(75, 99, null)]
+    public async Task WiredMouseUsesTheCordedAddressAndOnlyReportedChargingState(int level, int state, bool? charging)
+    {
+        using var reports = new Reports((byte)level, (byte)state, 0xff);
+        var cable = Mouse with { Transport = Transport.Wired, Percent = null, Charging = null, ObservedAt = null };
+        var result = await Lightspeed.ReadBatteryAsync(reports, cable, CancellationToken.None);
+        Assert.Equal(3, reports.Requests);
+        Assert.Equal(Transport.Wired, result.Transport);
+        Assert.Equal(Mouse.Id, result.Id);
+        Assert.Equal((byte)level, result.Percent);
+        Assert.Equal(charging, result.Charging);
+        Assert.NotNull(result.ObservedAt);
+    }
+
+    [Fact]
+    public void CableChangesKeepOneConfiguredMouseAndNeverCarryReadingsBetweenTransports()
+    {
+        var source = new DeviceMonitor.Source();
+        var options = new DeviceOptions(Mouse.Id) { Name = "マウス", Color = Accent.Mint, Threshold = 12 };
+        var settings = new AppSettings { Devices = [options] };
+        var cable = Mouse with { Transport = Transport.Wired, Percent = null, Charging = null, ObservedAt = null };
+        source.Accept([Mouse], 0);
+        source.Accept([cable], 1000);
+        Assert.Equal(cable, Assert.Single(source.Rows));
+        Assert.Equal(6000, source.Due);
+
+        var charging = cable with { Percent = 42, Charging = true, ObservedAt = DateTimeOffset.UnixEpoch };
+        source.Accept([charging], 1100, [Mouse.Id]);
+        var row = Assert.Single(Indicator.Arrange(source.Rows, settings, true));
+        Assert.Equal(options, row.Options);
+        Assert.Equal(charging, row.Device);
+        Assert.False(Indicator.SameReadings([Mouse], [Mouse with { Transport = Transport.Wired }]));
+        source.Accept([Mouse with { Connection = LinkState.Unknown, Percent = null, Charging = null, ObservedAt = null }], 2000);
+        var waiting = Assert.Single(source.Rows);
+        Assert.Null(waiting.Percent);
+        Assert.Null(waiting.Charging);
+        Assert.Null(waiting.ObservedAt);
+        source.Accept([Mouse], 3000);
+        Assert.Equal(Mouse, Assert.Single(source.Rows));
+        Assert.Equal(options, Assert.Single(Indicator.Arrange(source.Rows, settings, true)).Options);
+    }
+
+    [Theory]
+    [InlineData(Transport.Wired, false)]
+    [InlineData(Transport.Receiver, true)]
+    public void FirstChargeReportOnANewPathIsRecheckedOnceIfUnchanged(Transport target, bool oldCharge)
+    {
+        var source = new DeviceMonitor.Source();
+        var before = Mouse with
+        {
+            Transport = target == Transport.Wired ? Transport.Receiver : Transport.Wired,
+            Charging = oldCharge, Percent = 33
+        };
+        var switched = before with { Transport = target, Percent = 34 };
+        source.Accept([before], 0);
+        source.Accept([switched], 1000);
+        Assert.Equal(switched, Assert.Single(source.Rows));
+        Assert.Equal(6000, source.Due);
+        source.Accept([switched], source.Due);
+        Assert.Equal(66000, source.Due);
+        Assert.Equal(switched, Assert.Single(source.Rows));
+
+        source.Accept([before with { Charging = !oldCharge }], 7000);
+        Assert.Equal(67000, source.Due);
+    }
+
     // Feed noise belonging to another slot and another transaction before each reply.
-    private sealed class Reports(byte percent, byte charge) : MemoryStream
+    private sealed class Reports(byte percent, byte charge, byte target = 1) : MemoryStream
     {
         private readonly Queue<byte[]> _packets = new();
         public int Requests { get; private set; }
@@ -289,7 +360,7 @@ public sealed class MonitorTests
             var packet = buffer.ToArray();
             Assert.Equal(20, packet.Length);
             Assert.Equal(0x11, packet[0]);
-            Assert.Equal(1, packet[1]);
+            Assert.Equal(target, packet[1]);
             switch (++Requests)
             {
                 case 1:
@@ -313,7 +384,7 @@ public sealed class MonitorTests
             }
             var foreign = packet.ToArray();
             foreign[4] = 77;
-            foreign[1] = 2;
+            foreign[1] = target == 1 ? (byte)0xff : (byte)1;
             _packets.Enqueue(foreign);
             var other = packet.ToArray();
             other[3] ^= 1;

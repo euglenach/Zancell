@@ -19,7 +19,9 @@ internal sealed partial class Lightspeed(Action<string, LinkState>? linkChanged 
         List<Device> result = [];
         HashSet<Guid> present = [];
         string[]? interfaces = null;
-        foreach (string instance in DeviceRegistry.Devices("USB"))
+        var usb = DeviceRegistry.Devices("USB");
+        var wired = FindWired(usb);
+        foreach (string instance in usb)
         {
             if (!instance.StartsWith(Receiver, StringComparison.OrdinalIgnoreCase) ||
                 !TryNode(instance, out uint node)) continue;
@@ -33,6 +35,7 @@ internal sealed partial class Lightspeed(Action<string, LinkState>? linkChanged 
                 DeviceKind.Mouse, Transport.Receiver, LinkState.Unknown);
             interfaces ??= DeviceRegistry.Devices("HID");
             var listener = Observe(interfaces, container.Value, device.Id, trace);
+            Device? pendingCable = null;
             foreach (var path in Paths(interfaces, Interface, container.Value))
             {
                 token.ThrowIfCancellationRequested();
@@ -41,6 +44,19 @@ internal sealed partial class Lightspeed(Action<string, LinkState>? linkChanged 
                     using var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite,
                         FileShare.ReadWrite, 1, true);
                     if (!IsReport(stream.SafeFileHandle, 2, 20, trace)) continue;
+                    if (wired is { Count: > 0 } &&
+                        await PairedUnitAsync(interfaces, container.Value, stream, token, trace) is uint unit &&
+                        wired.Remove(unit, out var cable))
+                    {
+                        // The receiver keeps the pairing while its radio is offline. Keep its
+                        // existing settings ID and read the mouse directly over the cable.
+                        pendingCable = await ReadWiredAsync(interfaces, cable.Container, device, token, trace);
+                        if (pendingCable.Percent.HasValue)
+                        {
+                            device = pendingCable;
+                            break;
+                        }
+                    }
                     device = await ReadBatteryAsync(stream, device, token, trace, listener);
                     break;
                 }
@@ -50,10 +66,19 @@ internal sealed partial class Lightspeed(Action<string, LinkState>? linkChanged 
                     trace?.Invoke(e.GetType().Name);
                 }
             }
+            if (pendingCable != null && !device.Percent.HasValue) device = pendingCable;
             if (device.Connection == LinkState.Unknown && listener?.Link == LinkState.Disconnected)
                 device = device with { Connection = LinkState.Disconnected };
             result.Add(device);
         }
+        if (wired != null)
+            foreach (var (unit, cable) in wired)
+            {
+                interfaces ??= DeviceRegistry.Devices("HID");
+                var device = new Device(StableId("usb", $"046D:C09A:{unit:X8}"), cable.Name,
+                    DeviceKind.Mouse, Transport.Wired, LinkState.Connected);
+                result.Add(await ReadWiredAsync(interfaces, cable.Container, device, token, trace));
+            }
         foreach (var pair in _listeners)
             if (!present.Contains(pair.Key))
             {
@@ -107,7 +132,8 @@ internal sealed partial class Lightspeed(Action<string, LinkState>? linkChanged 
         _listeners.Clear();
     }
 
-    private static unsafe bool IsReport(SafeFileHandle handle, int usage, int length, Action<string>? trace)
+    private static unsafe bool IsReport(SafeFileHandle handle, int usage, int length, Action<string>? trace,
+        int page = 0xff00)
     {
         if (HidD_GetPreparsedData(handle, out nint data) == 0) return false;
         try
@@ -115,7 +141,7 @@ internal sealed partial class Lightspeed(Action<string, LinkState>? linkChanged 
             ushort* caps = stackalloc ushort[32]; // HIDP_CAPS
             if (HidP_GetCaps(data, caps) != 0x110000) return false;
             trace?.Invoke($"HID {caps[1]:X4}/{caps[0]:X4}, input={caps[2]}, output={caps[3]}");
-            return caps[1] == 0xff00 && caps[0] == usage && caps[2] == length && caps[3] == length;
+            return caps[1] == page && caps[0] == usage && caps[2] == length && caps[3] == length;
         }
         finally { HidD_FreePreparsedData(data); }
     }
@@ -126,12 +152,13 @@ internal sealed partial class Lightspeed(Action<string, LinkState>? linkChanged 
         int version = listener?.LinkVersion ?? 0;
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         request.CancelAfter(1500);
+        byte target = device.Transport == Transport.Wired ? (byte)0xff : Slot;
         byte software = (byte)Random.Shared.Next(1, 16);
         async Task<byte[]?> Query(byte feature, byte function, ushort requestedFeature = 0)
         {
             byte[] packet = new byte[20];
             packet[0] = 0x11;
-            packet[1] = Slot;
+            packet[1] = target;
             packet[2] = feature;
             packet[3] = (byte)(function << 4 | software);
             packet[4] = (byte)(requestedFeature >> 8);
@@ -145,7 +172,7 @@ internal sealed partial class Lightspeed(Action<string, LinkState>? linkChanged 
                 {
                     int count = await stream.ReadAsync(response, request.Token);
                     if (count == 0) throw new EndOfStreamException();
-                    if (count != 20 || response[0] != 0x11 || response[1] != Slot) continue;
+                    if (count != 20 || response[0] != 0x11 || response[1] != target) continue;
                     if (response[2] == 0xff && response[3] == feature && response[4] == packet[3])
                     {
                         trace?.Invoke($"HID++ long error {response[5]:X2}");

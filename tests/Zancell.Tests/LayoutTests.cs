@@ -26,11 +26,45 @@ public sealed class LayoutTests
     [
         new("a", "ワイヤレス・ヘッドホン Wireless Headphones 0123456789", DeviceKind.Headphones,
             Transport.Bluetooth, LinkState.Connected, 0),
-        new("b", "Mouse", DeviceKind.Mouse, Transport.Receiver, LinkState.Connected, 100, true),
+        new("b", "Mouse", DeviceKind.Mouse, Transport.Wired, LinkState.Connected, 100, true),
         new("c", "Mouse", DeviceKind.Mouse, Transport.Receiver, LinkState.Unknown, 20, null, DateTimeOffset.UnixEpoch, true),
         new("d", "Keyboard", DeviceKind.Keyboard, Transport.Bluetooth, LinkState.Disconnected),
         new("e", "イヤホン", DeviceKind.Headphones, Transport.Bluetooth, LinkState.Connected, null)
     ];
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("ja")]
+    public void SwitchingToCableKeepsTheSelectedMouseAndUpdatesItsChargingStatus(string language)
+    {
+        var model = new SettingsModel();
+        using var view = new SettingsView(model);
+        model.DeviceRequested = view.OpenDevice;
+        var charging = Examples[1] with { Percent = 33 };
+        var wireless = charging with { Transport = Transport.Receiver, Charging = false };
+        model.Receive(new(MessageType.Snapshot)
+        {
+            Settings = new() { Language = language }, Language = language,
+            Devices = [wireless], DeviceId = wireless.Id
+        });
+        using var frame = new Frame(1040, 694);
+        string Render()
+        {
+            view.Draw(frame.Canvas, 1040, 694, 96, Palette.Create(false, false), false);
+            frame.Flush();
+            Assert.Equal(wireless.Id, view.EditingId);
+            return Assert.Single(view.Controls, c => c.Key == "select-" + wireless.Id).Title;
+        }
+
+        string before = Render();
+        model.Receive(new(MessageType.DevicesChanged) { Devices = [charging] });
+        string during = Render();
+        Assert.Contains(model.Text[nameof(Core.Localization.Strings.Charging)], during);
+        Assert.Contains(model.Text.Percent(33), during);
+        Assert.NotEqual(before, during);
+        model.Receive(new(MessageType.DevicesChanged) { Devices = [wireless] });
+        Assert.Equal(before, Render());
+    }
 
     [Theory]
     [MemberData(nameof(Modes))]

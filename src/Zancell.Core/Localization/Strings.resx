@@ -45,6 +45,7 @@
   <data name="EmptyHint" xml:space="preserve"><value>Check the connection to your wireless device.</value></data>
   <data name="Bluetooth" xml:space="preserve"><value>Bluetooth</value></data>
   <data name="Receiver" xml:space="preserve"><value>USB receiver</value></data>
+  <data name="Wired" xml:space="preserve"><value>Wired USB</value></data>
   <data name="Headphones" xml:space="preserve"><value>Headphones</value></data>
   <data name="Mouse" xml:space="preserve"><value>Mouse</value></data>
   <data name="Keyboard" xml:space="preserve"><value>Keyboard</value></data>

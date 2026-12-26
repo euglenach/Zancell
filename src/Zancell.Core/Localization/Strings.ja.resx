@@ -45,6 +45,7 @@
   <data name="EmptyHint" xml:space="preserve"><value>ワイヤレス機器の接続を確認してください。</value></data>
   <data name="Bluetooth" xml:space="preserve"><value>Bluetooth</value></data>
   <data name="Receiver" xml:space="preserve"><value>USB レシーバー</value></data>
+  <data name="Wired" xml:space="preserve"><value>USB（有線）</value></data>
   <data name="Headphones" xml:space="preserve"><value>ヘッドホン</value></data>
   <data name="Mouse" xml:space="preserve"><value>マウス</value></data>
   <data name="Keyboard" xml:space="preserve"><value>キーボード</value></data>

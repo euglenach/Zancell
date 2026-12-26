@@ -22,9 +22,15 @@ $body = Read-ZancellNotes $Notes
 $bundle = (Resolve-Path -LiteralPath $Bundle).Path
 $destination = [IO.Path]::GetFullPath($Output)
 if (Test-Path -LiteralPath $destination) { throw 'Use a fresh output folder' }
-$expected = @('Zancell.Agent.exe','Zancell.Settings.exe','libSkiaSharp.dll')
+$licenses = @('LICENSE','THIRD-PARTY-NOTICES.txt')
+$expected = @('Zancell.Agent.exe','Zancell.Settings.exe','libSkiaSharp.dll') + $licenses
 if (Compare-Object $expected @(Get-ChildItem -LiteralPath $bundle -Force | ForEach-Object Name) -CaseSensitive) {
     throw 'Unexpected bundle contents'
+}
+foreach ($name in $licenses) {
+    if ((Get-ZancellHash (Join-Path $bundle $name)) -ne (Get-ZancellHash (Join-Path $root $name))) {
+        throw "Outdated or modified $name in application bundle"
+    }
 }
 $work = (New-Item -ItemType Directory -Path (Join-Path $root "artifacts/pack-$([guid]::NewGuid().ToString('N'))")).FullName
 $staging = (New-Item -ItemType Directory -Path (Join-Path $work 'packages')).FullName
@@ -113,8 +119,10 @@ foreach ($name in $paths.Keys) {
     }
     if ($name.EndsWith('.exe')) { Assert-ZancellSigned $path $PublicKey }
 }
-if ((Get-ZancellHash (Join-Path $current 'libSkiaSharp.dll')) -ne (Get-ZancellHash (Join-Path $bundle 'libSkiaSharp.dll'))) {
-    throw 'Unexpected Skia library'
+foreach ($name in @('libSkiaSharp.dll') + $licenses) {
+    if ((Get-ZancellHash (Join-Path $current $name)) -ne (Get-ZancellHash (Join-Path $bundle $name))) {
+        throw "Unexpected $name in portable package"
+    }
 }
 $spec = ([xml](Get-Content -LiteralPath (Join-Path $current 'sq.version') -Raw)).package.metadata
 if ($spec.id -cne $id -or $spec.version -cne $version -or $spec.mainExe -cne 'Zancell.Agent.exe' -or

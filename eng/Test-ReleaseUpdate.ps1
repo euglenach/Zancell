@@ -37,6 +37,14 @@ if ($Installed) {
 $agentExe = Join-Path $app 'current/Zancell.Agent.exe'
 $settingsExe = Join-Path $app 'current/Zancell.Settings.exe'
 foreach ($file in $agentExe,$settingsExe) { Assert-ZancellSigned $file $PublicKey }
+function Assert-ZancellInstalledLicenses($Manifest) {
+    foreach ($name in 'LICENSE','THIRD-PARTY-NOTICES.txt') {
+        if ((Get-ZancellHash (Join-Path $app "current/$name")) -ne $Manifest.Zancell.Files["lib/app/$name"]) {
+            throw "Installed $name differs from signed package"
+        }
+    }
+}
+Assert-ZancellInstalledLicenses $first
 $log = Join-Path $work 'requests.log'
 $profile = Join-Path $work 'measure.settings.json'
 $sample = [ordered]@{
@@ -186,6 +194,7 @@ try {
         Invoke-ZancellUpdateControl 'update-install'
     }
     [void](Wait-ZancellUpdate { Test-ZancellUpdateText 'update-back' '更新しました' } 'restarted app' 45)
+    Assert-ZancellInstalledLicenses $second
     foreach ($file in $agentExe,$settingsExe) {
         Assert-ZancellSigned $file $PublicKey
         if ([Diagnostics.FileVersionInfo]::GetVersionInfo($file).ProductVersion.Split('+')[0] -ne $target.Version) {

@@ -13,7 +13,8 @@ try {
     $out = Join-Path $root 'artifacts'
     $bundle = Join-Path $out $BundleName
     $testId = [Guid]::NewGuid().ToString('N')
-    $appFiles = @('Zancell.Agent.exe', 'Zancell.Settings.exe', 'libSkiaSharp.dll')
+    $licenses = @('LICENSE', 'THIRD-PARTY-NOTICES.txt')
+    $appFiles = @('Zancell.Agent.exe', 'Zancell.Settings.exe', 'libSkiaSharp.dll') + $licenses
     # Leave a running development build intact, including its companion process.
     $inUse = Get-Process -Name 'Zancell.Agent','Zancell.Settings' -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -and (Split-Path -Parent $_.Path) -eq $bundle }
@@ -31,6 +32,7 @@ try {
     if ($UpdateTest) { $properties += '-p:ZancellUpdateTest=true' }
     if ($SkipPublish -and $properties.Count) { throw 'Release properties require a fresh publish' }
     if ($Pack -and ($UpdateTest -or $UpdatePublicKey)) { throw 'Use Build-Release.ps1 for signed packages' }
+    if (!$SkipPublish -or $Pack) { & "$PSScriptRoot/Test-Licenses.ps1" }
     foreach ($app in $apps) {
         $publish = Join-Path $out "publish/$app"
         if (!$SkipPublish) {
@@ -44,6 +46,9 @@ try {
         Copy-Item -LiteralPath $exe -Destination $bundle -Force
     }
     Copy-Item -LiteralPath (Join-Path $out 'publish/Settings/libSkiaSharp.dll') -Destination $bundle -Force
+    foreach ($name in $licenses) {
+        Copy-Item -LiteralPath (Join-Path $root $name) -Destination $bundle -Force
+    }
     $agent = Join-Path $bundle 'Zancell.Agent.exe'
     $settings = Join-Path $bundle 'Zancell.Settings.exe'
 
@@ -54,7 +59,7 @@ try {
         }
     }
 
-    # Verify the actual three-file bundle. Japanese satellites must be inside both native images.
+    # Japanese satellites must be inside both native images.
     Invoke-ZancellCheck $agent @('--verify')
     Invoke-ZancellCheck $settings @('--verify')
     $hostProcess = Start-Process -FilePath $agent -ArgumentList '--pipe-host',$testId -WindowStyle Hidden -PassThru

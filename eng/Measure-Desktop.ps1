@@ -110,7 +110,7 @@ function Invoke-ZancellTrial([int]$trial) {
     $limit = if ($full) { [Math]::Min(1800,120 + $IdleSeconds + $Count * 3 + $LanguageCount) } else { 20 }
     $log = if ($full) { Join-Path $run 'display.txt' } else { Join-Path $run "first-$trial.txt" }
     $arguments = '--benchmark --demo --measure "{0}" {1}' -f $log,$limit
-    if ($Child) { $arguments += ' --child' }
+    $arguments += $Child ? ' --child' : ' --overlay'
     $agent = Start-Process -FilePath (Join-Path $dir 'Zancell.Agent.exe') -WindowStyle Hidden -PassThru -ArgumentList $arguments
     $eventWindow = [IntPtr]::Zero
     try {

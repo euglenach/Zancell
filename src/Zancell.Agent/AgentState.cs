@@ -9,6 +9,7 @@ internal sealed class AgentState(SettingsStore store, bool demo)
     private readonly object _gate = new();
     private readonly LocalizationService _language = new();
     private PipeSession? _client;
+    private string? _pendingDeviceId;
     private Device[] _devices = [];
     private bool _inTray = true;
     private AppSettings _settings = store.Current;
@@ -42,6 +43,16 @@ internal sealed class AgentState(SettingsStore store, bool demo)
         Changed?.Invoke();
     }
 
+    public void RequestDevice(string? deviceId)
+    {
+        lock (_gate)
+        {
+            // Multiple clicks during startup only need the final destination.
+            if (_client == null) _pendingDeviceId = deviceId;
+            else if (deviceId != null) _client.Send(new(MessageType.OpenDevice) { DeviceId = deviceId });
+        }
+    }
+
     public bool RequestClose()
     {
         lock (_gate)
@@ -57,6 +68,7 @@ internal sealed class AgentState(SettingsStore store, bool demo)
             RequestId = request, Revision = _revision,
             Settings = type == MessageType.DevicesChanged ? null : _settings,
             Devices = type is MessageType.DevicesChanged or MessageType.Snapshot ? _devices : null,
+            DeviceId = type == MessageType.Snapshot ? _pendingDeviceId : null,
             Error = error, Language = _language.Resolve(_settings.Language),
             InTray = _inTray, ReadOnly = store.ReadOnly, Demo = demo
         };
@@ -83,6 +95,7 @@ internal sealed class AgentState(SettingsStore store, bool demo)
                 {
                     _client = session;
                     session.Send(Snapshot(MessageType.Snapshot));
+                    _pendingDeviceId = null;
                 }
                 try { await session.RunAsync(m => HandleRequest(session, m), token); }
                 finally { lock (_gate) _client = null; }

@@ -39,6 +39,11 @@ internal sealed unsafe partial class SettingsWindow : Window, IDisposable
         _view.CheckUpdates = () => MessageBoxW(Handle, _model.Text[nameof(Strings.NotPackaged)],
             _model.Text[nameof(Strings.CheckUpdates)], 0x40);
         model.Changed = ModelChanged;
+        model.DeviceRequested = id =>
+        {
+            if (_editId != id && GetFocus() != 0) SetFocus(Handle);
+            _view.OpenDevice(id);
+        };
         model.ExitRequested = () => PostMessageW(Handle, Close);
         _dpi = GetDpiForSystem();
         if (benchmark) _metrics = new();

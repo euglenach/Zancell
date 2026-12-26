@@ -9,6 +9,56 @@ namespace Zancell.Tests;
 public sealed class PipeTests
 {
     [Fact]
+    public async Task DeviceRequestsUseTheLastStartupClickThenNavigateWithoutReplayingOnReconnect()
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var token = stop.Token;
+        string name = LocalPipe.Name(true) + "." + Guid.NewGuid().ToString("N");
+        var directory = Directory.CreateTempSubdirectory("Zancell-navigation-");
+        var agent = new AgentState(new SettingsStore(Path.Combine(directory.FullName, "settings.json")), true);
+        var a = new Device("a", "Mouse", DeviceKind.Mouse, Transport.Receiver, LinkState.Connected, 39);
+        var b = a with { Id = "b" };
+        agent.Update([a, b]);
+        var server = agent.ListenAsync(name, token);
+
+        async Task<Message> Snapshot(NamedPipeClientStream pipe)
+        {
+            await pipe.ConnectAsync(3000, token);
+            await Protocol.WriteAsync(pipe, new(MessageType.GetSnapshot), token);
+            return await Protocol.ReadAsync(pipe, token);
+        }
+
+        try
+        {
+            agent.RequestDevice(a.Id);
+            agent.RequestDevice(b.Id);
+            using (var first = LocalPipe.Client(name))
+            {
+                var initial = await Snapshot(first);
+                Assert.Equal(MessageType.Snapshot, initial.Type);
+                Assert.Equal(b.Id, initial.DeviceId);
+                agent.RequestDevice(a.Id);
+                var request = await Protocol.ReadAsync(first, token);
+                Assert.Equal(MessageType.OpenDevice, request.Type);
+                Assert.Equal(a.Id, request.DeviceId);
+                Assert.Null(request.Settings);
+                Assert.Null(request.Devices);
+            }
+            using var second = LocalPipe.Client(name);
+            var reopened = await Snapshot(second);
+            Assert.Null(reopened.DeviceId);
+            Assert.Equal(0, reopened.Revision);
+            Assert.Empty(directory.EnumerateFiles());
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            try { await server; } catch (OperationCanceledException) { }
+            directory.Delete();
+        }
+    }
+
+    [Fact]
     public async Task ReconnectAndRetryPreserveCommittedSettingsAfterAReplacementFailure()
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(12));

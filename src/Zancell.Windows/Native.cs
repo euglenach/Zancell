@@ -61,6 +61,7 @@ public static unsafe partial class Native
     [LibraryImport(User)] public static partial int DestroyWindow(nint window);
     [LibraryImport(User)] public static partial int IsWindow(nint window);
     [LibraryImport(User)] public static partial int IsWindowVisible(nint window);
+    [LibraryImport(User)] public static partial int IsIconic(nint window);
     [LibraryImport(User)] public static partial int ShowWindow(nint window, int command);
     [LibraryImport(User)] public static partial int UpdateWindow(nint window);
     [LibraryImport(User)] public static partial int SetWindowPos(nint window, nint after, int x, int y, int cx, int cy, uint flags);

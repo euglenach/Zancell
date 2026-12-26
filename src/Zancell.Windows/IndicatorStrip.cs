@@ -9,8 +9,10 @@ namespace Zancell.Windows;
 public sealed partial class IndicatorStrip : IDisposable
 {
     private const int Scale = 3;
+    private uint[]? _normalCell;
     public Dib Image { get; }
     public Rect[] HitAreas { get; }
+    public int HoveredRow { get; private set; } = -1;
 
     public static uint Foreground(Accent color, bool light, bool low) => (low, color, light) switch
     {
@@ -26,7 +28,8 @@ public sealed partial class IndicatorStrip : IDisposable
     public IndicatorStrip(Indicator[] rows, LocalizationService text, uint dpi, bool light)
     {
         if (rows.Length == 0 || rows.Length > 32) throw new ArgumentOutOfRangeException(nameof(rows));
-        int icon = Px(17, dpi), gap = Px(12, dpi), pad = Px(4, dpi), height = Px(26, dpi);
+        int icon = Px(17, dpi), pad = Px(4, dpi), height = Px(26, dpi);
+        int inset = Px(3, dpi), gap = Px(12, dpi) - 2 * inset;
         nint font = CreateFontW(-Px(14, dpi) * Scale, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 4, 0, "Segoe UI");
         try
         {
@@ -37,7 +40,7 @@ public sealed partial class IndicatorStrip : IDisposable
             SetTextColor(dc, 0xffffff);
             string sample = text.Percent(100);
             GetTextExtentPoint32W(dc, sample, sample.Length, out var size);
-            int width = icon + pad + (size.X + Scale - 1) / Scale + Px(2, dpi);
+            int width = icon + pad + (size.X + Scale - 1) / Scale + Px(2, dpi) + 2 * inset;
             Image = new Dib(rows.Length * (width + gap) - gap, height);
             Image.Buffer.Clear();
             HitAreas = new Rect[rows.Length];
@@ -47,10 +50,12 @@ public sealed partial class IndicatorStrip : IDisposable
                 int left = i * (width + gap);
                 HitAreas[i] = new Rect(left, 0, left + width, height);
                 cell.Buffer.Clear();
-                DrawIcon(dc, row.Icon, icon * Scale, height * Scale, row.Device.Charging == true,
-                    row.Low, row.Device.Stale);
                 string value = text.Percent(row.Device.Percent);
-                var box = new Rect((icon + pad) * Scale, 0, width * Scale, height * Scale);
+                GetTextExtentPoint32W(dc, value, value.Length, out var measured);
+                int start = Math.Max(inset * Scale, ((width - icon - pad) * Scale - measured.X) / 2);
+                DrawIcon(dc, row.Icon, start, icon * Scale, height * Scale, row.Device.Charging == true,
+                    row.Low, row.Device.Stale);
+                var box = new Rect(start + (icon + pad) * Scale, 0, (width - inset) * Scale, height * Scale);
                 DrawTextW(dc, value, value.Length, ref box, 0x824); // single line, center vertically, no prefix
                 GdiFlush();
                 uint color = Foreground(row.Options.Color, light, row.Low);
@@ -71,24 +76,64 @@ public sealed partial class IndicatorStrip : IDisposable
             for (int j = 0; j < Scale; j++)
             for (int i = 0; i < Scale; i++)
                 sum += (int)(pixels[(y * Scale + j) * cell.Width + x * Scale + i] & 255);
-            // Alpha 1 keeps spaces inside the icon/number group clickable. The gap stays fully transparent.
-            uint a = (uint)Math.Max(1, (sum * opacity) / (Scale * Scale * 255));
+            uint a = (uint)((sum * opacity) / (Scale * Scale * 255));
             uint r = (rgb >> 16) * a / 255, g = (rgb >> 8 & 255) * a / 255, b = (rgb & 255) * a / 255;
-            dest[y * target.Width + x + offset] = a << 24 | r << 16 | g << 8 | b;
+            // Empty pixels inside the group remain clickable without inheriting the glyph tint.
+            dest[y * target.Width + x + offset] = Math.Max(1u, a) << 24 | r << 16 | g << 8 | b;
         }
     }
 
-    private static void DrawIcon(nint dc, DeviceKind icon, int size, int height, bool charging, bool low, bool stale)
+    public int HitTest(int x, int y)
     {
-        int X(int v) => (v * size + 10) / 20;
-        int Y(int v) => (height - size) / 2 + X(v);
+        for (int i = 0; i < HitAreas.Length; i++)
+            if (HitAreas[i].Contains(x, y)) return i;
+        return -1;
+    }
+
+    // Keep just one unmodified cell so moving between devices never re-rasterizes text or icons.
+    public bool SetHover(int index)
+    {
+        if (index == HoveredRow) return false;
+        if (index < -1 || index >= HitAreas.Length) throw new ArgumentOutOfRangeException(nameof(index));
+        int width = HitAreas[0].Width, height = Image.Height;
+        _normalCell ??= new uint[width * height];
+        var pixels = Image.Buffer;
+        float radius = height * (5f / 26);
+        for (int y = 0; y < height; y++)
+        {
+            int start = y * Image.Width;
+            var original = _normalCell.AsSpan(y * width, width);
+            if (HoveredRow >= 0) original.CopyTo(pixels.Slice(start + HitAreas[HoveredRow].Left, width));
+            if (index < 0) continue;
+            var line = pixels.Slice(start + HitAreas[index].Left, width);
+            line.CopyTo(original);
+            float dy = Math.Max(0, radius - Math.Min(y, height - 1 - y) - .5f);
+            for (int x = 0; x < width; x++)
+            {
+                float dx = Math.Max(0, radius - Math.Min(x, width - 1 - x) - .5f);
+                float coverage = dx > 0 && dy > 0 ? Math.Clamp(radius + .5f - MathF.Sqrt(dx * dx + dy * dy), 0, 1) : 1;
+                // Neutral gray behind the premultiplied glyph. Opaque ink is unchanged.
+                uint ink = line[x];
+                uint alpha = (uint)((255 - (ink >> 24)) * (.28f * coverage) + .5f);
+                line[x] = ink + (alpha << 24) + ((alpha + 1) / 2) * 0x010101u;
+            }
+        }
+        HoveredRow = index;
+        return true;
+    }
+
+    private static void DrawIcon(nint dc, DeviceKind icon, int inset, int size, int height, bool charging, bool low, bool stale)
+    {
+        int Length(int v) => (v * size + 10) / 20;
+        int X(int v) => inset + Length(v);
+        int Y(int v) => (height - size) / 2 + Length(v);
         void Line(int x1, int y1, int x2, int y2)
         {
             MoveToEx(dc, X(x1), Y(y1), 0);
             LineTo(dc, X(x2), Y(y2));
         }
         void Box(int a, int b, int c, int d, int radius) =>
-            RoundRect(dc, X(a), Y(b), X(c), Y(d), X(radius), X(radius));
+            RoundRect(dc, X(a), Y(b), X(c), Y(d), Length(radius), Length(radius));
 
         nint pen = CreatePen(0, Math.Max(2, size / 12), 0xffffff);
         nint previous = SelectObject(dc, pen), brush = SelectObject(dc, GetStockObject(5));

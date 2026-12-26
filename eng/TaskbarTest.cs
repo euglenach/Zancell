@@ -114,6 +114,17 @@ public static class ZancellWindowTest
 
     public static bool OpenMenu(IntPtr indicator, int x, int y) =>
         PostMessageW(indicator, 0x205, IntPtr.Zero, (IntPtr)((y << 16) | x));
+    public static void LeftClick(IntPtr indicator, int x, int y, int releaseX)
+    {
+        Send(indicator, 0x201, 1, (y << 16) | x);
+        Send(indicator, 0x202, 0, (y << 16) | releaseX);
+    }
+    public static void HoverAndLeave(IntPtr indicator, int x, int y)
+    {
+        // Exercise the isolated indicator without moving the desktop cursor.
+        Send(indicator, 0x200, 0, (y << 16) | x);
+        Send(indicator, 0x2a3, 0, 0);
+    }
     // Deliver Esc inside the test agent’s own modal menu loop without injecting global keyboard input.
     public static bool CancelMenu(IntPtr h) => PostMessageW(h, 0x100, (IntPtr)27, (IntPtr)0x10001);
     public static bool Settings(IntPtr h) => PostMessageW(h, 0x8005, IntPtr.Zero, IntPtr.Zero);
@@ -149,6 +160,14 @@ public static class ZancellWindowTest
         return SetWindowPos(overlay, (IntPtr)(-2), 0, 0, 0, 0, 0x213); // HWND_NOTOPMOST, no focus/resize/move
     }
     public static void CheckOrder(IntPtr h) => Send(h, 0x8018, 0, 0);
+
+    public static bool RaiseTestBar(IntPtr host, uint pid)
+    {
+        if (host == IntPtr.Zero || host != Find(pid, false, "Zancell.Measure.Agent")) return false;
+        var bar = (IntPtr)Metric(host, 11);
+        if (bar == IntPtr.Zero || bar == ShellBar() || Owner(bar) != pid) return false;
+        return SetWindowPos(bar, (IntPtr)(-1), 0, 0, 0, 0, 0x213);
+    }
 
     public static bool ResizeTestBar(IntPtr host, uint pid, int width)
     {

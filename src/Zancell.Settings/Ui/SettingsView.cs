@@ -11,7 +11,7 @@ internal sealed partial class SettingsView(SettingsModel model) : IDisposable
 {
     private enum Tab { Devices, Appearance, Placement, General }
     private Tab _page;
-    private bool _details;
+    private bool _details, _revealSelection;
     private int _scroll, _listScroll, _previewScroll, _scrollMax, _listMax;
     private uint _dpi;
     private float _sidebar, _list, _bottom;
@@ -127,6 +127,15 @@ internal sealed partial class SettingsView(SettingsModel model) : IDisposable
         _p.Text(status, 38, _p.Height - 33, _sidebar - 48, C.Muted, 12, true);
     }
 
+    public void OpenDevice(string id)
+    {
+        model.SelectedId = id;
+        _page = Tab.Devices;
+        _details = _revealSelection = true;
+        _scroll = 0;
+        RequestFrame?.Invoke();
+    }
+
     private void DeviceList(float x, float w)
     {
         _p.Line(x + w, 0, x + w, _bottom, C.Edge);
@@ -135,7 +144,15 @@ internal sealed partial class SettingsView(SettingsModel model) : IDisposable
         _p.Text(_items.Length.ToString(), x + w - 49, 36, 26, C.Muted, 12, true, SKTextAlign.Center);
         if (_items.Length == 0 && model.Online)
             _p.Text(T[_list == 0 ? nameof(Strings.EmptyHint) : nameof(Strings.Empty)], x + 20, 108, w - 40, C.Muted);
-        _listMax = Math.Max(0, (int)(_items.Length * 74 + 88 - _bottom));
+        const int listTop = 76, rowStep = 74;
+        _listMax = Math.Max(0, (int)(_items.Length * rowStep + listTop + 12 - _bottom));
+        if (_revealSelection && _active != null)
+        {
+            int top = Array.IndexOf(_items, _active) * rowStep;
+            int visible = Math.Max(rowStep, (int)_bottom - listTop);
+            _listScroll = Math.Clamp(_listScroll, top + rowStep - visible, top);
+            _revealSelection = false;
+        }
         _listScroll = Math.Clamp(_listScroll, 0, _listMax);
         _p.Clip(R(x, 72, w, Math.Max(0, _bottom - 72)));
         for (int i = 0; i < _items.Length; i++)
@@ -143,7 +160,7 @@ internal sealed partial class SettingsView(SettingsModel model) : IDisposable
             var item = _items[i];
             string key = "select-" + item.Device.Id;
             bool current = _active == item;
-            var rect = R(x + 10, 76 + i * 74 - _listScroll, w - 20, 66);
+            var rect = R(x + 10, listTop + i * rowStep - _listScroll, w - 20, rowStep - 8);
             if (rect.Bottom < 72 || rect.Top > _bottom) continue;
             _p.Box(rect, Feedback(key, current ? C.Selected : C.Surface), 9);
             float cy = rect.MidY;
@@ -158,16 +175,11 @@ internal sealed partial class SettingsView(SettingsModel model) : IDisposable
             _p.Text(pct, end - valueWidth, cy - 10, valueWidth, LevelColor(item), 14, true, SKTextAlign.Right);
             rect.Top = Math.Max(72, rect.Top);
             rect.Bottom = Math.Min(_bottom, rect.Bottom);
-            if (rect.Height > 5) Add(key, rect, Pair(Label(item), Pair(T.Status(item), pct)), () =>
-            {
-                model.SelectedId = item.Device.Id;
-                _details = true;
-                _scroll = 0;
-                RequestFrame?.Invoke();
-            });
+            if (rect.Height > 5)
+                Add(key, rect, Pair(Label(item), Pair(T.Status(item), pct)), () => OpenDevice(item.Device.Id));
         }
         _p.Restore();
-        Scrollbar(x + w - 6, 76, _bottom - 84, _listScroll, _listMax);
+        Scrollbar(x + w - 6, listTop, _bottom - listTop - 8, _listScroll, _listMax);
     }
 
     private void Scrollbar(float x, float top, float height, int offset, int max)

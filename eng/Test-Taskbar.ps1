@@ -28,7 +28,7 @@ foreach ($child in $false,$true) {
     [void][IO.Directory]::CreateDirectory($work)
     $log = Join-Path $work 'run.txt'
     $switches = @('--measure',('"{0}"' -f $log),'12')
-    if ($child) { $switches += '--child' }
+    $switches += $child ? '--child' : '--overlay'
     if (!$RealDevices) { $switches += '--demo' }
     $proc = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru -ArgumentList $switches
     try {

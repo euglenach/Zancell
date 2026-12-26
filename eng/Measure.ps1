@@ -20,7 +20,7 @@ $run = Join-Path $PSScriptRoot "../artifacts/measurement-$([Guid]::NewGuid().ToS
 $log = Join-Path $run 'display.txt'
 $limit = $Seconds + 25 + $(if (!$AgentOnly) { 90 + $Reopens * 5 } else { 0 })
 $arguments = @('--measure', ('"{0}"' -f $log), $limit)
-if ($Child) { $arguments += '--child' }
+$arguments += $Child ? '--child' : '--overlay'
 if ($Demo) { $arguments += '--demo' }
 $cls = if ($Demo) { 'Zancell.Demo' } else { 'Zancell.Agent' }
 if ($Isolated) {

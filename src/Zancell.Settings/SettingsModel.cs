@@ -23,6 +23,7 @@ internal sealed class SettingsModel
     public bool ShouldClose { get; private set; }
     public string? SelectedId { get; set; }
     public Action? Changed { get; set; }
+    public Action<string>? DeviceRequested { get; set; }
     public Action? ExitRequested { get; set; }
     public Action<Message>? Send { get; set; }
     private AppSettings? _flight, _failed;
@@ -40,6 +41,11 @@ internal sealed class SettingsModel
             return;
         }
         if (message.Type == MessageType.Exit) { ExitRequested?.Invoke(); return; }
+        if (message.Type == MessageType.OpenDevice)
+        {
+            RequestDevice(message.DeviceId);
+            return;
+        }
         if (message.Type == MessageType.DevicesChanged)
         {
             bool changed = InTray != message.InTray ||
@@ -76,7 +82,13 @@ internal sealed class SettingsModel
         }
         else Submit();
         if (Error != Problem.None) ShouldClose = false;
+        if (snapshot) RequestDevice(message.DeviceId);
         if (!sameView) Changed?.Invoke();
+    }
+
+    private void RequestDevice(string? id)
+    {
+        if (id != null && Array.Exists(Devices, d => d.Id == id)) DeviceRequested?.Invoke(id);
     }
 
     public void Disconnected()

@@ -80,11 +80,12 @@ internal static class Program
     private static int Run(string[] args)
     {
         bool demo = args.Contains("--demo");
-        bool child = args.Contains("--child");
         bool settings = args.Contains("--settings");
         int index = Array.IndexOf(args, "--measure");
         string? log = index >= 0 && index + 2 < args.Length ? args[index + 1] : null;
         int seconds = log != null ? Math.Clamp(int.Parse(args[index + 2]), 2, 1800) : 0;
+        var mode = args.Contains("--child") ? TaskbarMode.Child :
+            args.Contains("--overlay") ? TaskbarMode.Overlay : TaskbarMode.Auto;
 
         bool benchmark = args.Contains("--benchmark");
         if (benchmark && log == null) return 2;
@@ -117,7 +118,7 @@ internal static class Program
                 LinkState.Connected, 30), new("demo-b", "", DeviceKind.Mouse,
                 Transport.Receiver, LinkState.Connected, 93)]);
         }
-        using var window = new AgentWindow(state, monitor, demo, child, trace != null ? Record : null, benchmark);
+        using var window = new AgentWindow(state, monitor, demo, mode, trace != null ? Record : null, benchmark);
         var listen = Task.Run(() => state.ListenAsync(pipe, stop.Token));
         var devices = demo ? Task.CompletedTask : Task.Run(() => monitor.RunAsync(state.Update, stop.Token));
         if (settings) PostMessageW(window.Handle, App + 5);

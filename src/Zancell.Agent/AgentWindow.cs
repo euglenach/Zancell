@@ -10,7 +10,7 @@ namespace Zancell.Agent;
 
 internal sealed class AgentWindow : Window, IDisposable
 {
-    private const nuint LayoutTimer = 1, Deadline = 2, TrayTimer = 3, QuitTimer = 4, OrderTimer = 5;
+    private const nuint LayoutTimer = 1, Deadline = 2, TrayTimer = 3, QuitTimer = 4, OrderTimer = 5, SettleTimer = 6;
     private readonly AgentState _state;
     private readonly DeviceMonitor _monitor;
     private readonly bool _demo;
@@ -33,7 +33,7 @@ internal sealed class AgentWindow : Window, IDisposable
     private readonly Action<string>? _trace;
     public bool HasDisplay => _indicator.Shown;
 
-    public AgentWindow(AgentState state, DeviceMonitor monitor, bool demo, bool child, Action<string>? trace = null, bool benchmark = false)
+    public AgentWindow(AgentState state, DeviceMonitor monitor, bool demo, TaskbarMode mode, Action<string>? trace = null, bool benchmark = false)
     {
         _state = state;
         _monitor = monitor;
@@ -43,19 +43,19 @@ internal sealed class AgentWindow : Window, IDisposable
         Create(benchmark ? WindowMetrics.AgentClass : demo ? "Zancell.Demo" : "Zancell.Agent",
             _text[nameof(Strings.AppName)], Popup, ToolWindow, 0, 0);
         if (benchmark) RecreateTestBar();
-        _indicator = new(child, point => ShowMenu(point, false), _metrics);
+        _indicator = new(mode, point => ShowMenu(point, false), OpenSettings, _metrics);
         _tray = new(Handle, _text, benchmark);
-        _events.Start(Handle, _testBar);
+        ObserveShell();
         _state.Changed += RefreshRequested;
         Refresh(true);
-        CheckShellStartup();
     }
 
     // Exercise the actual child lifetime without attaching to Explorer in a benchmark.
     private void RecreateTestBar()
     {
         if (_testBar != 0) DestroyWindow(_testBar);
-        _testBar = CreateWindowExW(ToolWindow | NoActivate, "STATIC", null, Popup,
+        const uint notify = 0x100; // SS_NOTIFY keeps the private bar hit-testable on its own thread.
+        _testBar = CreateWindowExW(ToolWindow | NoActivate, "STATIC", null, Popup | notify,
             WindowMetrics.OffscreenX, 0, 1920, Px(48, GetDpiForWindow(Handle)), 0, 0, Instance, 0);
         if (_testBar == 0) throw new Win32Exception();
         ShowWindow(_testBar, 4);
@@ -88,10 +88,17 @@ internal sealed class AgentWindow : Window, IDisposable
         if (!_running) SetTimer(Handle, LayoutTimer, delay, 0);
     }
 
-    // Explorer may finish reordering its topmost windows after the new
-    // taskbar has already been announced. Stop checking once startup settles.
+    private void ObserveShell()
+    {
+        _events.Start(Handle, _testBar, !_indicator.ChildMode);
+        CheckShellStartup();
+    }
+
+    // Explorer can finish reordering windows after it announces the taskbar.
     private void CheckShellStartup()
     {
+        KillTimer(Handle, OrderTimer);
+        KillTimer(Handle, SettleTimer);
         if (_metrics != null || _indicator.ChildMode) return;
         _orderChecks = 3;
         SetTimer(Handle, OrderTimer, 1000, 0);
@@ -99,9 +106,22 @@ internal sealed class AgentWindow : Window, IDisposable
 
     private void CheckOrder()
     {
-        if (!_auto || _suspended || _last is not TaskbarArea area) return;
+        if (!_auto || _suspended || _indicator.ChildMode || _last is not TaskbarArea area) return;
         if (IsWindow(area.Bar) == 0) BarLost(area.Bar);
-        else if (!_running && _indicator.CoveredByBar(area.Bar)) Schedule(60);
+        else if (!_running && (!_indicator.Shown || _indicator.CoveredByBar(area.Bar)))
+        {
+            KillTimer(Handle, LayoutTimer);
+            Measure();
+        }
+    }
+
+    private void OrderChanged()
+    {
+        if (!_auto || _suspended || _indicator.ChildMode || _last == null) return;
+        CheckOrder();
+        // The shell may still be raising the taskbar or dismissing a popup.
+        // A burst of events shares one final check and leaves no idle timer.
+        SetTimer(Handle, SettleTimer, 150, 0);
     }
 
     private void BarLost(nint bar)
@@ -154,7 +174,7 @@ internal sealed class AgentWindow : Window, IDisposable
                     if (measured is TaskbarArea area)
                     {
                         _retry = 0;
-                        if (area.Bar != _events.Bar) _events.Start(Handle, _testBar);
+                        if (area.Bar != _events.Bar) ObserveShell();
                         if (_last is TaskbarArea old && old.Bar == area.Bar && old.Dpi == area.Dpi &&
                             _indicator.Shown && GetWindowRect(_indicator.Handle, out var current) != 0 &&
                             area.Place(current.Width, current.Height) is Point target &&
@@ -180,14 +200,12 @@ internal sealed class AgentWindow : Window, IDisposable
     {
         try
         {
+            bool child = _indicator.ChildMode;
             if (_indicator.Present(area, _visible, _text, _light))
             {
+                if (child != _indicator.ChildMode) ObserveShell();
                 _last = area;
-                if (_metrics != null)
-                {
-                    _metrics.Frames++;
-                    _metrics.Present(_revision);
-                }
+                _metrics?.Present(_revision);
                 _state.ReportPlacement(false);
                 if (_trace != null)
                 {
@@ -217,23 +235,23 @@ internal sealed class AgentWindow : Window, IDisposable
         {
             if (_metrics != null) RecreateTestBar();
             _indicator.Dispose();
-            _events.Start(Handle, _testBar);
-            CheckShellStartup();
+            ObserveShell();
         }
         Refresh(shell);
         Schedule(250);
     }
 
-    public void OpenSettings()
+    private void OpenSettings(string? deviceId = null)
     {
         if (_stopping) return;
         if (_metrics != null) _metrics.Input = Stopwatch.GetTimestamp();
+        _state.RequestDevice(deviceId);
         string cls = _metrics != null ? WindowMetrics.SettingsClass : _demo ? "Zancell.Preview.Settings" : "Zancell.Settings";
         var existing = FindWindowW(cls, null);
         if (existing != 0)
         {
             if (_metrics != null) return;
-            ShowWindow(existing, 9);
+            if (IsIconic(existing) != 0) ShowWindow(existing, 9);
             SetForegroundWindow(existing);
             return;
         }
@@ -249,6 +267,7 @@ internal sealed class AgentWindow : Window, IDisposable
         catch (Win32Exception)
         {
             _settings = null;
+            _state.RequestDevice(null);
             MessageBoxW(Handle, _text[nameof(Strings.Unexpected)], _text[nameof(Strings.AppName)], 0x10);
         }
     }
@@ -321,6 +340,7 @@ internal sealed class AgentWindow : Window, IDisposable
                     case LayoutTimer: Measure(); break;
                     case Deadline: _trace?.Invoke("Layout deadline"); _generation++; Retreat(); _dirty = true; break;
                     case TrayTimer: Refresh(true); break;
+                    case SettleTimer: CheckOrder(); break;
                     case OrderTimer:
                         CheckOrder();
                         if (--_orderChecks > 0) SetTimer(Handle, OrderTimer, _orderChecks == 2 ? 3000u : 8000u, 0);
@@ -332,7 +352,7 @@ internal sealed class AgentWindow : Window, IDisposable
                 }
                 return 0;
             case ShellEvents.BarLost: BarLost(l); return 0;
-            case ShellEvents.OrderChanged: CheckOrder(); return 0;
+            case ShellEvents.OrderChanged: OrderChanged(); return 0;
             case ShellEvents.Layout: Schedule(240); return 0;
             case DpiChanged:
             case 0x7e: // WM_DISPLAYCHANGE

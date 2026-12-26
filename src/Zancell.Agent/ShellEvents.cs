@@ -8,12 +8,13 @@ namespace Zancell.Agent;
 internal sealed unsafe partial class ShellEvents : IDisposable
 {
     internal const uint Layout = App + 22, BarLost = App + 23, OrderChanged = App + 24;
-    private static nint _target, _bar, _tray;
+    private static nint _target, _bar, _tray, _desktop;
+    private static uint _shellProcess;
     private static bool _foregroundFull;
     private nint _windows, _geometry, _foreground, _lifetime;
     public nint Bar => _bar;
 
-    public void Start(nint target, nint fixture = 0)
+    public void Start(nint target, nint fixture, bool watchOrder)
     {
         Dispose();
         _target = target;
@@ -21,15 +22,20 @@ internal sealed unsafe partial class ShellEvents : IDisposable
         if (bar == 0) return;
         _bar = bar;
         _tray = FindWindowExW(bar, 0, "TrayNotifyWnd", null);
-        uint thread = GetWindowThreadProcessId(bar, out uint process);
-        if (thread == 0 || process == 0) return;
-        // The off-screen bar shares our UI thread. Only observe destruction
-        // there, so presenting an indicator cannot trigger another layout.
-        _lifetime = SetWinEventHook(0x8001, fixture != 0 ? 0x8001u : 0x8004u, 0, &Changed, process, thread, 0);
-        if (fixture != 0) return;
-        _geometry = SetWinEventHook(0x800b, 0x800b, 0, &Changed, process, thread, 2);
-        _windows = SetWinEventHook(0x8002, 0x8003, 0, &Changed, 0, 0, 2);
+        _desktop = watchOrder ? GetDesktopWindow() : 0;
+        uint thread = GetWindowThreadProcessId(bar, out _shellProcess);
+        if (thread == 0 || _shellProcess == 0) return;
+        _lifetime = SetWinEventHook(0x8001, 0x8001, 0, &Changed, _shellProcess, thread, 0);
+        if (fixture != 0)
+        {
+            // The private bar and the overlay share our process. Only observe order, never geometry.
+            if (watchOrder) _windows = SetWinEventHook(0x8004, 0x8004, 0, &Changed, 0, 0, 0);
+            return;
+        }
+        _geometry = SetWinEventHook(0x800b, 0x800b, 0, &Changed, _shellProcess, thread, 2);
+        _windows = SetWinEventHook(0x8002, watchOrder ? 0x8004u : 0x8003u, 0, &Changed, 0, 0, 2);
         _foreground = SetWinEventHook(3, 3, 0, &Changed, 0, 0, 2);
+        _foregroundFull = IsFullScreen(GetForegroundWindow());
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
@@ -43,7 +49,10 @@ internal sealed unsafe partial class ShellEvents : IDisposable
         }
         if (evt == 0x8004) // EVENT_OBJECT_REORDER
         {
-            if (obj == 0) PostMessageW(_target, OrderChanged);
+            // Top-level windows are children of the desktop. Its OBJID_CLIENT (-4)
+            // event can originate on a different thread from Shell_TrayWnd.
+            if (child == 0 && obj is 0 or -4 && (window == _desktop || window == _bar || window == _tray))
+                PostMessageW(_target, OrderChanged);
             return;
         }
         if (evt == 3)
@@ -51,7 +60,7 @@ internal sealed unsafe partial class ShellEvents : IDisposable
             bool full = IsFullScreen(window);
             if (_foregroundFull == full)
             {
-                if (!full) PostMessageW(_target, OrderChanged);
+                if (!full && _desktop != 0) PostMessageW(_target, OrderChanged);
                 return;
             }
             _foregroundFull = full;
@@ -65,23 +74,40 @@ internal sealed unsafe partial class ShellEvents : IDisposable
         {
             if (window != _bar && window != _tray) return;
         }
-        else if (obj != 0 || child != 0 || GetParent(window) != 0 ||
-                 (GetWindowLongPtrW(window, -20) & ToolWindow) != 0 ||
-                 GetWindowRect(window, out var r) == 0 || r.Width < 80 || r.Height < 32) return;
+        else
+        {
+            if (obj != 0 || child != 0) return;
+            if ((GetWindowLongPtrW(window, -20) & ToolWindow) != 0)
+            {
+                // Explorer's flyouts may cover the strip until the menu closes.
+                if (_desktop != 0 && GetWindowThreadProcessId(window, out uint owner) != 0 && owner == _shellProcess)
+                    PostMessageW(_target, OrderChanged);
+                return;
+            }
+            if (GetParent(window) != 0 || GetWindowRect(window, out var r) == 0 || r.Width < 80 || r.Height < 32) return;
+        }
         PostMessageW(_target, Layout);
     }
 
-    internal static bool IsFullScreen(nint window) =>
-        window != 0 && window != _bar && window != GetShellWindow() &&
-        GetWindowRect(window, out var bounds) != 0 && bounds.Left == 0 && bounds.Top == 0 &&
-        bounds.Right == GetSystemMetrics(0) && bounds.Bottom == GetSystemMetrics(1);
+    internal static bool IsFullScreen(nint window)
+    {
+        if (window == 0 || window == _bar || window == GetShellWindow() ||
+            GetWindowRect(window, out var bounds) == 0 || bounds.Left != 0 || bounds.Top != 0 ||
+            bounds.Right != GetSystemMetrics(0) || bounds.Bottom != GetSystemMetrics(1)) return false;
+
+        // An Explorer menu can use a monitor-sized tool window for a small flyout.
+        return (GetWindowLongPtrW(window, -20) & ToolWindow) == 0 ||
+            GetWindowThreadProcessId(window, out uint owner) == 0 || owner != _shellProcess;
+    }
 
     [LibraryImport("user32.dll")] private static partial nint GetShellWindow();
+    [LibraryImport("user32.dll")] private static partial nint GetDesktopWindow();
     [LibraryImport("user32.dll")] private static partial nint GetWindowLongPtrW(nint window, int index);
 
     public void Dispose()
     {
-        _target = _bar = _tray = 0;
+        _target = _bar = _tray = _desktop = 0;
+        _shellProcess = 0;
         _foregroundFull = false;
         if (_lifetime != 0) UnhookWinEvent(_lifetime);
         if (_windows != 0) UnhookWinEvent(_windows);

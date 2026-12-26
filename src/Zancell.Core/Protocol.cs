@@ -6,17 +6,18 @@ using System.Text.Json.Serialization;
 
 namespace Zancell.Core;
 
-public enum MessageType { Invalid, GetSnapshot, Snapshot, UpdateSettings, SettingsChanged, DevicesChanged, Exit, Error }
+public enum MessageType { Invalid, GetSnapshot, Snapshot, UpdateSettings, SettingsChanged, DevicesChanged, Exit, Error, OpenDevice }
 public enum Problem { None, Invalid, Conflict, ReadOnly, SaveFailed, Incompatible }
 
 public sealed record Message(MessageType Type)
 {
-    public const int Version = 1;
+    public const int Version = 2;
     [JsonRequired] public int ProtocolVersion { get; init; } = Version;
     public int RequestId { get; init; }
     public long Revision { get; init; }
     public AppSettings? Settings { get; init; }
     public Device[]? Devices { get; init; }
+    public string? DeviceId { get; init; }
     public string? Language { get; init; }
     public Problem Error { get; init; }
     public bool InTray { get; init; }

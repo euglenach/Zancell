@@ -1,7 +1,7 @@
 #Requires -Version 7.2
 # Only the demo instance is addressed. -Isolated keeps both windows off screen and skips shell menus.
 [CmdletBinding()]
-param([string]$Bundle = (Join-Path $PSScriptRoot '../artifacts/app'), [switch]$Isolated)
+param([string]$Bundle = (Join-Path $PSScriptRoot '../artifacts/app'), [switch]$Isolated, [switch]$Child)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 if (!('ZancellWindowTest' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'TaskbarTest.cs') }
@@ -16,6 +16,7 @@ $agentClass = if ($Isolated) { 'Zancell.Measure.Agent' } else { 'Zancell.Demo' }
 $settingsClassName = if ($Isolated) { 'Zancell.Measure.Settings' } else { 'Zancell.Preview.Settings' }
 $settingsClass = [Windows.Automation.PropertyCondition]::new($type::ClassNameProperty, $settingsClassName)
 $mode = if ($Isolated) { '--demo --benchmark' } else { '--demo' }
+$mode += $Child ? ' --child' : ' --overlay'
 if ($type::RootElement.FindFirst($children, $settingsClass)) { throw 'Another preview is running.' }
 
 function Wait-ZancellCheck([scriptblock]$Condition, [string]$Description) {
@@ -36,6 +37,28 @@ function Find-ZancellControl([string]$Id) {
 function Invoke-ZancellButton([string]$Id) {
     $button = Find-ZancellControl $Id
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+function Invoke-ZancellIndicatorClick([double]$At, [double]$ReleaseAt = $At) {
+    $indicator = [ZancellWindowTest]::TestIndicator($hostWindow, $agent.Id, $Child.IsPresent)
+    if ($indicator -eq [IntPtr]::Zero) { throw 'Missing test indicator' }
+    $r = [ZancellWindowTest]::Bounds($indicator)
+    $width = $r.right - $r.left
+    $x = [int]($At * $width)
+    $y = [int](($r.bottom - $r.top) / 2)
+    $hit = [ZancellWindowTest]::Hit($indicator, $r.left + $x, $r.top + $y)
+    $gap = $At -eq 0.50 -and [ZancellWindowTest]::Metric($hostWindow,12) -eq 2
+    if (($gap -and $hit -ne -1) -or (!$gap -and $hit -ne 1)) { throw "Unexpected hit at $At" }
+    [ZancellWindowTest]::LeftClick($indicator, $x, $y, [int]($ReleaseAt * $width))
+}
+
+function Wait-ZancellDevice([string]$Id) {
+    $label = (Find-ZancellControl "select-$Id").Current.Name
+    $field = (Find-ZancellControl 'name').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    [void](Wait-ZancellCheck {
+        $name = $field.Current.Value
+        $name -and $label.StartsWith($name, [StringComparison]::Ordinal)
+    } "device details for $Id")
 }
 
 function Read-ZancellTray([switch]$List) {
@@ -63,21 +86,76 @@ function Read-ZancellTestSettings {
 }
 
 $hostWindow = [IntPtr]::Zero
+$startup = if ($Isolated) { $mode } else { "$mode --settings" }
 $agent = Start-Process -FilePath (Join-Path $dir 'Zancell.Agent.exe') -PassThru -WindowStyle Hidden `
-    -ArgumentList ('{0} --settings --measure "{1}" 28' -f $mode,$log)
+    -ArgumentList ('{0} --measure "{1}" 28' -f $startup,$log)
 try {
+    if ($Isolated) {
+        $hostWindow = Wait-ZancellCheck {
+            $h = [ZancellWindowTest]::Find($agent.Id, $false, $agentClass)
+            if ($h -ne [IntPtr]::Zero -and [ZancellWindowTest]::Metric($h,7) -eq 1) { $h }
+        } 'isolated taskbar'
+        $strip = [ZancellWindowTest]::TestIndicator($hostWindow, $agent.Id, $Child.IsPresent)
+        $r = [ZancellWindowTest]::Bounds($strip)
+        $frames = [ZancellWindowTest]::Metric($hostWindow,4)
+        $points = 0.06,0.23,0.33,0.61,0.78,0.88
+        $width = $r.right - $r.left
+        $y = [int](($r.bottom - $r.top) / 2)
+        # Raise only the private bar. No explicit layout or order message is sent to the Agent.
+        foreach ($attempt in 1..5) {
+            if (![ZancellWindowTest]::RaiseTestBar($hostWindow, $agent.Id)) { throw 'Failed to raise test bar' }
+            [void](Wait-ZancellCheck {
+                foreach ($at in $points) {
+                    if (![ZancellWindowTest]::At($strip, $r.left + [int]($width * $at), $r.top + $y)) { return $false }
+                }
+                return $true
+            } 'automatic taskbar order recovery')
+        }
+        if ($frames -ne [ZancellWindowTest]::Metric($hostWindow,4)) { throw 'Reordering rebuilt the display' }
+        Write-Output "Taskbar order and input restored without repainting (child=$Child)"
+        foreach ($at in $points + 0.50) {
+            [ZancellWindowTest]::HoverAndLeave($strip, [int]($width * $at), $y)
+            if ($at -ne 0.50) { $frames += 2 }
+            if ($frames -ne [ZancellWindowTest]::Metric($hostWindow,4)) { throw "Unexpected hover frame count at $at" }
+        }
+        Write-Output 'Verified hover and leave on both devices, with no redraw in the gap'
+        Invoke-ZancellIndicatorClick 0.50
+        Invoke-ZancellIndicatorClick 0.06 0.88
+        if ([ZancellWindowTest]::Metric($hostWindow,1) -ne 0) { throw 'Gap or drag opened Settings' }
+        Invoke-ZancellIndicatorClick 0.88
+    }
     $window = Wait-ZancellCheck { $type::RootElement.FindFirst($children, $settingsClass) } 'Settings'
     $process = Get-Process -Id $window.Current.ProcessId
     if ($agent.HasExited -or $process.Path -ne (Join-Path $dir 'Zancell.Settings.exe')) { throw 'Unexpected process' }
     $hostWindow = [ZancellWindowTest]::Find($agent.Id, $false, $agentClass)
     if ($hostWindow -eq 0) { throw 'No agent window' }
+    if ($Isolated) {
+        Wait-ZancellDevice 'demo-b'
+        Invoke-ZancellButton 'nav-3'
+        [void](Find-ZancellControl 'lang-0')
+        # Alternate devices so a missed click at any icon, number or percent sign fails.
+        foreach ($at in 0.06,0.61,0.23,0.78,0.33) {
+            Invoke-ZancellIndicatorClick $at
+            if ($at -lt 0.5) { Wait-ZancellDevice 'demo-a' } else { Wait-ZancellDevice 'demo-b' }
+        }
+        if (Test-Path -LiteralPath $settingsPath) { throw 'Navigation changed user settings' }
+    }
     [void][ZancellWindowTest]::Settings($hostWindow)
     Start-Sleep -Milliseconds 180
     if ($type::RootElement.FindAll($children, $settingsClass).Count -ne 1) { throw 'Duplicate settings windows' }
     $edit = Find-ZancellControl 'name'
     $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('テスト A')
+    if ($Isolated) {
+        Invoke-ZancellIndicatorClick 0.61
+        Wait-ZancellDevice 'demo-b'
+    }
     [void](Wait-ZancellCheck { Test-Path -LiteralPath $settingsPath } 'settings file')
     [void](Wait-ZancellCheck { (Read-ZancellTestSettings).devices[0].name -eq 'テスト A' } 'Japanese name')
+    if ($Isolated) {
+        if ((Read-ZancellTestSettings).devices[1].name) { throw 'Name applied to wrong device' }
+        Invoke-ZancellIndicatorClick 0.23
+        Wait-ZancellDevice 'demo-a'
+    }
     Invoke-ZancellButton 'color-2'
     [void](Wait-ZancellCheck { (Read-ZancellTestSettings).devices[0].color -eq 'Mint' } 'color')
     Invoke-ZancellButton 'higher'
@@ -85,10 +163,27 @@ try {
     $toggle = (Find-ZancellControl 'show').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
     $toggle.Toggle()
     [void](Wait-ZancellCheck { (Read-ZancellTestSettings).devices[0].show -eq $false } 'visibility')
+    if ($Isolated) {
+        [void](Wait-ZancellCheck { [ZancellWindowTest]::Metric($hostWindow,12) -eq 1 } 'one visible device')
+        Invoke-ZancellIndicatorClick 0.50
+        Wait-ZancellDevice 'demo-b'
+        Invoke-ZancellButton 'select-demo-a'
+        Wait-ZancellDevice 'demo-a'
+    }
     $toggle.Toggle()
     [void](Wait-ZancellCheck { (Read-ZancellTestSettings).devices[0].show -eq $true } 'restore visibility')
     Invoke-ZancellButton 'right'
     [void](Wait-ZancellCheck { (Read-ZancellTestSettings).devices[1].name -eq 'テスト A' } 'order')
+    if ($Isolated) {
+        [void](Wait-ZancellCheck {
+            [ZancellWindowTest]::Metric($hostWindow,3) -eq [ZancellWindowTest]::Metric([IntPtr]$window.Current.NativeWindowHandle,3)
+        } 'reordered taskbar')
+        Invoke-ZancellIndicatorClick 0.23
+        Wait-ZancellDevice 'demo-b'
+        Invoke-ZancellIndicatorClick 0.88
+        Wait-ZancellDevice 'demo-a'
+        Write-Output "Taskbar click targets, reuse, name edit, hidden devices and order verified (child=$Child)"
+    }
     Invoke-ZancellButton 'nav-1'
     Invoke-ZancellButton 'theme-2'
     [void](Wait-ZancellCheck { (Read-ZancellTestSettings).theme -eq 'Dark' } 'dark theme')

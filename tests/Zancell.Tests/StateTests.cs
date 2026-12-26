@@ -13,6 +13,27 @@ public sealed class StateTests
     };
 
     [Fact]
+    public void DeviceRequestsLeavePendingEditsIntactAndIgnoreUnknownIds()
+    {
+        List<string> opened = [];
+        List<Message> sent = [];
+        var model = new SettingsModel { DeviceRequested = opened.Add, Send = sent.Add };
+        var a = new Device("a", "Mouse", DeviceKind.Mouse, Transport.Receiver, LinkState.Connected, 100);
+        model.Receive(Initial(7, "ja") with { Devices = [a, a with { Id = "b" }], DeviceId = "b" });
+        model.Edit(model.Draft with { Theme = Theme.Dark });
+        model.Receive(new(MessageType.OpenDevice) { DeviceId = "a" });
+        model.Receive(new(MessageType.OpenDevice) { DeviceId = "unknown" });
+        model.Receive(new(MessageType.OpenDevice));
+        Assert.Equal(["b", "a"], opened);
+        Assert.True(model.Waiting);
+        Assert.Equal(7, model.Revision);
+        Assert.Equal(Theme.Dark, model.Draft.Theme);
+        model.Receive(Assert.Single(sent) with { Type = MessageType.SettingsChanged, Revision = 8 });
+        Assert.False(model.Waiting);
+        Assert.Equal(8, model.Revision);
+    }
+
+    [Fact]
     public void ConsecutiveEditsKeepTheLastValueUntilItIsAcknowledged()
     {
         List<Message> sent = [];

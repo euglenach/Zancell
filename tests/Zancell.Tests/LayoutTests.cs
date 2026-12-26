@@ -1,4 +1,5 @@
 using System.Globalization;
+using Zancell.Agent;
 using Zancell.Core;
 using Zancell.Settings;
 using Zancell.Settings.Ui;
@@ -30,6 +31,46 @@ public sealed class LayoutTests
         new("d", "Keyboard", DeviceKind.Keyboard, Transport.Bluetooth, LinkState.Disconnected),
         new("e", "イヤホン", DeviceKind.Headphones, Transport.Bluetooth, LinkState.Connected, null)
     ];
+
+    [Theory]
+    [MemberData(nameof(Modes))]
+    public void TaskbarSelectionOpensDetailsAndRevealsTheRowWhenTheListIsVisible(string language, bool light, uint dpi)
+    {
+        var model = new SettingsModel();
+        using var view = new SettingsView(model);
+        model.DeviceRequested = view.OpenDevice;
+        var devices = Enumerable.Range(0, 12).Select(i => Examples[1] with { Id = $"mouse-{i}" }).ToArray();
+        model.Receive(new(MessageType.Snapshot)
+        {
+            Settings = new() { Language = language }, Language = language, Devices = devices, DeviceId = "mouse-11"
+        });
+
+        void Render(int width)
+        {
+            using var frame = new Frame(Native.Px(width, dpi), Native.Px(430, dpi));
+            view.Draw(frame.Canvas, frame.Bitmap.Width, frame.Bitmap.Height, dpi, Palette.Create(light, false), light);
+            frame.Flush();
+        }
+
+        Render(570);
+        Assert.Equal("mouse-11", view.EditingId);
+        Assert.Single(view.Controls, c => c.Key == "back").Invoke();
+        Render(570);
+        Assert.Equal(66f, Assert.Single(view.Controls, c => c.Key == "select-mouse-11").Bounds.Height);
+        Assert.Single(view.Controls, c => c.Key == "nav-3").Invoke();
+        Render(1040);
+        Assert.Null(view.EditingId);
+        model.Receive(new(MessageType.OpenDevice) { DeviceId = "mouse-0" });
+        Render(1040);
+        Assert.Equal("mouse-0", view.EditingId);
+        Assert.Equal(66f, Assert.Single(view.Controls, c => c.Key == "select-mouse-0").Bounds.Height);
+        Assert.True(view.Scroll(1000, 500));
+        model.Receive(new(MessageType.OpenDevice) { DeviceId = "mouse-11" });
+        Render(1040);
+        Assert.Equal("mouse-11", view.EditingId);
+        Assert.Equal(66f, Assert.Single(view.Controls, c => c.Key == "select-mouse-11").Bounds.Height);
+        Assert.False(model.Waiting);
+    }
 
     [Theory]
     [MemberData(nameof(Modes))]
@@ -155,6 +196,118 @@ public sealed class LayoutTests
                 else initial = origin;
             }
         }
+    }
+
+    [Theory]
+    [InlineData("Auto", true)]
+    [InlineData("Child", true)]
+    [InlineData("Overlay", false)]
+    public void TaskbarClickMustStartAndEndOnTheSameDeviceEvenAcrossRepaints(string mode, bool child)
+    {
+        var bar = Native.CreateWindowExW(Native.ToolWindow | Native.NoActivate, "STATIC", null, Native.Popup,
+            WindowMetrics.OffscreenX, 0, 1600, 160, 0, 0, Native.Instance, 0);
+        Assert.NotEqual(0, bar);
+        try
+        {
+            Native.ShowWindow(bar, 4);
+            Assert.NotEqual(0, Native.GetWindowRect(bar, out var b));
+            var area = new TaskbarArea(bar, b, Native.GetDpiForWindow(bar),
+                [new(b.Left, b.Top, b.Left + 100, b.Bottom)], b.Right - 100);
+            var text = new Core.Localization.LocalizationService();
+            var rows = Indicator.Arrange(Examples[..2], new(), true);
+            List<string> opened = [];
+            int menus = 0;
+            using var window = new IndicatorWindow(Enum.Parse<TaskbarMode>(mode), _ => menus++, opened.Add);
+            Assert.True(window.Present(area, rows, text, false));
+            Assert.Equal(child, window.ChildMode);
+            Assert.Equal(child ? bar : 0, Native.GetParent(window.Handle));
+            nint icon = (Native.Px(13, area.Dpi) << 16) | Native.Px(8, area.Dpi);
+            nint number = (Native.Px(13, area.Dpi) << 16) | Native.Px(26, area.Dpi);
+            int paints = window.PaintCount;
+            Native.SendMessageW(window.Handle, 0x200, 0, icon);
+            Native.SendMessageW(window.Handle, 0x200, 0, number);
+            Assert.Equal(paints + 1, window.PaintCount);
+            Native.SendMessageW(window.Handle, 0x2a3);
+            Native.SendMessageW(window.Handle, 0x2a3);
+            Assert.Equal(paints + 2, window.PaintCount);
+            Assert.Empty(opened);
+            Native.SendMessageW(window.Handle, 0x201, 1, icon);
+            Assert.True(window.Present(area, [rows[1], rows[0]], text, false));
+            Native.SendMessageW(window.Handle, 0x202, 0, number);
+            Assert.Empty(opened);
+            Native.SendMessageW(window.Handle, 0x201, 1, icon);
+            Native.SendMessageW(window.Handle, 0x202, 0, number);
+            Assert.Equal(rows[1].Device.Id, Assert.Single(opened));
+            Assert.Equal(0, menus);
+            // Windows only exposes the cursor on the input desktop.
+            if (Native.GetCursorPos(out _) != 0)
+            {
+                Native.SendMessageW(window.Handle, 0x205, 0, number);
+                Assert.Equal(1, menus);
+                Assert.Single(opened);
+            }
+        }
+        finally { Native.DestroyWindow(bar); }
+    }
+
+    [Fact]
+    public void ScreenSizedShellFlyoutDoesNotCountAsAFullScreenApplication()
+    {
+        // Use hidden windows owned by the test process. No active desktop changes.
+        static nint Window(uint style) => Native.CreateWindowExW(style | Native.NoActivate, "STATIC", null, Native.Popup,
+            0, 0, Native.GetSystemMetrics(0), Native.GetSystemMetrics(1), 0, 0, Native.Instance, 0);
+        nint bar = Window(Native.ToolWindow), menu = Window(Native.ToolWindow), app = Window(0);
+        try
+        {
+            Assert.NotEqual(0, bar);
+            Assert.NotEqual(0, menu);
+            Assert.NotEqual(0, app);
+            using var events = new ShellEvents();
+            events.Start(bar, bar, false);
+            Assert.False(ShellEvents.IsFullScreen(bar));
+            Assert.False(ShellEvents.IsFullScreen(menu));
+            Assert.True(ShellEvents.IsFullScreen(app));
+        }
+        finally
+        {
+            Native.DestroyWindow(app);
+            Native.DestroyWindow(menu);
+            Native.DestroyWindow(bar);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Modes))]
+    public void HoverOnlyShadesOneDeviceAndRestoresExactPixels(string language, bool light, uint dpi)
+    {
+        var text = new Core.Localization.LocalizationService(CultureInfo.GetCultureInfo(language));
+        var rows = Indicator.Arrange(Examples, new(), true);
+        using var strip = new IndicatorStrip(rows, text, dpi, light);
+        var normal = strip.Image.Buffer.ToArray();
+        int width = strip.Image.Width;
+        for (int i = 0; i < rows.Length; i++)
+        {
+            var cell = strip.HitAreas[i];
+            int y = cell.Height / 2;
+            Assert.Equal(i, strip.HitTest(cell.Left, y));
+            Assert.Equal(i, strip.HitTest(cell.Right - 1, y));
+            Assert.Equal(-1, strip.HitTest(cell.Right, y));
+            Assert.True(strip.SetHover(i));
+            Assert.False(strip.SetHover(i));
+            var pixels = strip.Image.Buffer;
+            uint gray = pixels[y * width + cell.Left + 1];
+            Assert.InRange(gray >> 24, 2u, 254u);
+            Assert.Equal(gray & 255, gray >> 8 & 255);
+            Assert.Equal(gray & 255, gray >> 16 & 255);
+            Assert.Equal(normal[cell.Left], pixels[cell.Left]); // Rounded corner
+            for (int p = 0; p < pixels.Length; p++)
+            {
+                if (!cell.Contains(p % width, p / width) || normal[p] >> 24 == 255)
+                    Assert.Equal(normal[p], pixels[p]);
+            }
+        }
+        Assert.True(strip.SetHover(-1));
+        Assert.True(strip.Image.Buffer.SequenceEqual(normal));
     }
 
     [Theory]

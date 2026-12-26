@@ -128,6 +128,9 @@ public static class ZancellWindowTest
     // Deliver Esc inside the test agent’s own modal menu loop without injecting global keyboard input.
     public static bool CancelMenu(IntPtr h) => PostMessageW(h, 0x100, (IntPtr)27, (IntPtr)0x10001);
     public static bool Settings(IntPtr h) => PostMessageW(h, 0x8005, IntPtr.Zero, IntPtr.Zero);
+    public static bool Updates(IntPtr h, uint pid) =>
+        h != IntPtr.Zero && (h == Find(pid, false, "Zancell.Measure.Agent") || h == Find(pid, false, "Zancell.Demo")) &&
+        PostMessageW(h, 0x8006, IntPtr.Zero, IntPtr.Zero);
     public static bool Close(IntPtr h) => PostMessageW(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
     [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr window, IntPtr rect, IntPtr region, uint flags);
     // Layered windows retain their UpdateLayeredWindow surface and may have no

@@ -36,13 +36,14 @@ internal partial interface IValueProvider
 }
 
 [GeneratedComClass]
-internal sealed unsafe partial class ControlProvider(nint handle, string key, bool edit) :
+internal sealed unsafe partial class ControlProvider(nint handle, string key, bool edit, bool toggle) :
     IRawElementProviderSimple, IInvokeProvider, IToggleProvider, IValueProvider
 {
     private const int Unavailable = unchecked((int)0x80040201);
     private volatile bool _alive = true;
     private bool _returned;
     public volatile string Label = "";
+    public volatile string? Help;
     public volatile bool Checked;
     public void Detach()
     {
@@ -77,7 +78,7 @@ internal sealed unsafe partial class ControlProvider(nint handle, string key, bo
         provider = pattern switch
         {
             10000 when !edit => (nint)ComInterfaceMarshaller<IInvokeProvider>.ConvertToUnmanaged(this),
-            10015 when key == "show" => (nint)ComInterfaceMarshaller<IToggleProvider>.ConvertToUnmanaged(this),
+            10015 when toggle => (nint)ComInterfaceMarshaller<IToggleProvider>.ConvertToUnmanaged(this),
             10002 when edit => (nint)ComInterfaceMarshaller<IValueProvider>.ConvertToUnmanaged(this),
             _ => 0
         };
@@ -88,8 +89,9 @@ internal sealed unsafe partial class ControlProvider(nint handle, string key, bo
     {
         value = property switch
         {
-            30003 => ComVariant.Create(edit ? 50004 : key == "show" ? 50002 : 50000),
+            30003 => ComVariant.Create(edit ? 50004 : toggle ? 50002 : 50000),
             30005 => ComVariant.Create(Label),
+            30013 when Help is { } help => ComVariant.Create(help),
             30011 => ComVariant.Create(key),
             30009 or 30010 or 30016 or 30017 => ComVariant.Create(true),
             _ => default
@@ -98,7 +100,7 @@ internal sealed unsafe partial class ControlProvider(nint handle, string key, bo
     }
 
     public int Invoke() => !edit && _alive && PostMessageW(handle, 0xf5) != 0 ? 0 : Unavailable;
-    public int Toggle() => key == "show" ? Invoke() : Unavailable;
+    public int Toggle() => toggle ? Invoke() : Unavailable;
     public int GetToggleState(out int state) { state = Checked ? 1 : 0; return _alive ? 0 : Unavailable; }
 
     public int SetValue(nint value)

@@ -7,9 +7,12 @@ namespace Zancell.Agent;
 internal sealed class SettingsStore(string path, Action<int>? reportWriteFailure = null)
 {
     private string Backup => path + ".bak";
+    internal string FilePath => path;
     internal bool ReadOnly { get; private set; }
     internal AppSettings Current { get; private set; } = new();
     internal long Revision { get; private set; }
+
+    internal void Protect() => ReadOnly = true;
 
     public void Load()
     {
@@ -22,7 +25,7 @@ internal sealed class SettingsStore(string path, Action<int>? reportWriteFailure
         if (result is not null) Current = result;
     }
 
-    private static bool TryRead(string file, out AppSettings? result, out bool future)
+    internal static bool TryRead(string file, out AppSettings? result, out bool future)
     {
         future = false;
         result = null;

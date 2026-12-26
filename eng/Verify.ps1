@@ -1,6 +1,9 @@
 #Requires -Version 7.2
 [CmdletBinding()]
 param([switch]$Pack, [switch]$SkipPublish,
+      [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
+      [ValidatePattern('^[A-Za-z0-9+/]+=*$')][string]$UpdatePublicKey,
+      [switch]$UpdateTest,
       [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$BundleName = 'app')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -22,13 +25,22 @@ try {
     }
     [void][IO.Directory]::CreateDirectory($bundle)
     $apps = @('Agent', 'Settings')
+    $properties = @()
+    if ($Version) { $properties += "-p:Version=$Version" }
+    if ($UpdatePublicKey) { $properties += "-p:ZancellUpdateKey=$UpdatePublicKey" }
+    if ($UpdateTest) { $properties += '-p:ZancellUpdateTest=true' }
+    if ($SkipPublish -and $properties.Count) { throw 'Release properties require a fresh publish' }
+    if ($Pack -and ($UpdateTest -or $UpdatePublicKey)) { throw 'Use Build-Release.ps1 for signed packages' }
     foreach ($app in $apps) {
         $publish = Join-Path $out "publish/$app"
         if (!$SkipPublish) {
-            dotnet publish "src/Zancell.$app" -c Release --no-restore -o $publish
+            dotnet publish "src/Zancell.$app" -c Release --no-restore -o $publish @properties
             if ($LASTEXITCODE) { throw "Native AOT publish failed for $app" }
         }
         $exe = Join-Path $publish "Zancell.$app.exe"
+        if ($Version -and [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion.Split('+')[0] -cne $Version) {
+            throw "Unexpected product version in $exe"
+        }
         Copy-Item -LiteralPath $exe -Destination $bundle -Force
     }
     Copy-Item -LiteralPath (Join-Path $out 'publish/Settings/libSkiaSharp.dll') -Destination $bundle -Force
@@ -55,11 +67,12 @@ try {
         if ($LASTEXITCODE) { throw 'Could not restore the local Velopack tool' }
         $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($agent).ProductVersion.Split('+')[0]
         $releases = Join-Path $out "packages/$testId"
-        dotnet tool run vpk -- pack --packId Zancell --packTitle Zancell --packVersion $version --packDir $bundle `
+        # An unsigned local installer must never own the profile or replace the release.
+        dotnet tool run vpk -- pack --packId Zancell.Dev --packTitle 'Zancell Dev' --packVersion $version --packDir $bundle `
             --mainExe Zancell.Agent.exe --icon src/Zancell.ico --runtime win-x64 --outputDir $releases
         if ($LASTEXITCODE) { throw 'Velopack packaging failed' }
         $package = Get-ChildItem -Path $releases -Filter '*-full.nupkg' -File | Select-Object -First 1
-        $portable = Get-Item -LiteralPath (Join-Path $releases 'Zancell-win-Portable.zip')
+        $portable = Get-Item -LiteralPath (Join-Path $releases 'Zancell.Dev-win-Portable.zip')
         foreach ($archive in $package,$portable) {
             $zip = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
             try {
@@ -77,11 +90,11 @@ try {
         }
         $manifest = Get-Content -LiteralPath (Join-Path $releases 'releases.win.json') -Raw | ConvertFrom-Json
         $full = @($manifest.Assets | Where-Object { $_.Type -eq 'Full' -and $_.Version -eq $version })
-        if ($full.Count -ne 1 -or $full[0].PackageId -cne 'Zancell' -or $full[0].FileName -cne $package.Name -or
+        if ($full.Count -ne 1 -or $full[0].PackageId -cne 'Zancell.Dev' -or $full[0].FileName -cne $package.Name -or
             $full[0].Size -ne $package.Length -or $full[0].SHA256 -ne (Get-FileHash -LiteralPath $package.FullName).Hash) {
             throw 'Full package does not match the update manifest'
         }
-        if (!(Test-Path -LiteralPath (Join-Path $releases 'Zancell-win-Setup.exe') -PathType Leaf)) {
+        if (!(Test-Path -LiteralPath (Join-Path $releases 'Zancell.Dev-win-Setup.exe') -PathType Leaf)) {
             throw 'Installer missing'
         }
         Write-Output "Local package verified in $releases"

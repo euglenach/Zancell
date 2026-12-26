@@ -14,6 +14,7 @@ internal static class Program
     {
         try
         {
+            if (args is ["--verify-release", var version]) return AppBuild.Version == version ? 0 : 2;
             if (args is ["--verify"])
             {
                 using var surface = new Frame(740, 550);
@@ -95,7 +96,7 @@ internal static class Program
             using var pipe = LocalPipe.Client(LocalPipe.Name(true) + "." + id);
             await pipe.ConnectAsync(2500, token);
             if (!LocalPipe.IsLocalServer(pipe)) return 2;
-            await Protocol.WriteAsync(pipe, new(MessageType.GetSnapshot), token);
+            await Protocol.WriteAsync(pipe, Message.Hello, token);
             var snap = await Protocol.ReadAsync(pipe, token);
             if (snap.Type != MessageType.Snapshot || !snap.Demo || snap.Settings == null ||
                 (revision >= 0 && revision != snap.Revision)) return 3;

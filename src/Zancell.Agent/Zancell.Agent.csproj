@@ -4,5 +4,10 @@
     <ProjectReference Include="../Zancell.Windows/Zancell.Windows.csproj" />
     <PackageReference Include="Velopack" />
     <InternalsVisibleTo Include="Zancell.Tests" />
+    <AssemblyMetadata Include="UpdatePublicKey" Value="$(ZancellUpdateKey)" Condition="'$(ZancellUpdateKey)' != ''" />
+    <Compile Include="../../eng/UpdateFixture.cs" Link="Updates/UpdateFixture.cs" Condition="'$(ZancellUpdateTest)' == 'true'" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(ZancellUpdateTest)' == 'true'">
+    <DefineConstants>$(DefineConstants);ZANCELL_UPDATE_TEST</DefineConstants>
+  </PropertyGroup>
 </Project>

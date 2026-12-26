@@ -16,7 +16,7 @@ internal static class Program
         VelopackApp.Build().SetAutoApplyOnStartup(false).Run();
         bool diagnostic = args.Contains("--pipe-host") || args.Contains("--probe") ||
             args.Contains("--probe-receiver") || args.Contains("--verify") || args.Contains("--measure") ||
-            args.Contains("--benchmark");
+            args.Contains("--benchmark") || args.Contains("--verify-release");
         try
         {
             if (args is ["--probe", var file]) return Probe(file).GetAwaiter().GetResult();
@@ -26,6 +26,9 @@ internal static class Program
             if (args is ["--pipe-host", var id] && Guid.TryParseExact(id, "N", out _))
                 return CheckHost(id).GetAwaiter().GetResult();
             if (args is ["--verify"]) { SmokeCheck.Verify(false); return 0; }
+            if (args is ["--verify-release", var version, var package, var publicKey])
+                return version == AppBuild.Version && package == ReleaseSource.Package &&
+                    publicKey == ReleaseSource.PublicKey ? 0 : 2;
             return Run(args);
         }
         catch (Exception e)
@@ -109,8 +112,27 @@ internal static class Program
         var store = new SettingsStore(Path.Combine(folder, log != null ? "measure.settings.json" :
             demo ? "demo.settings.json" : "settings.json"),
             log == null ? null : error => Record($"Save attempt failed 0x{error:X8}"));
+        var initial = UpdateStatus.Idle;
+        Func<CancellationToken, Task<UpdateOffer?>>? check = null;
+#if ZANCELL_UPDATE_TEST
+        if (demo && benchmark && log != null && ReleaseSource.PublicKey is { } key)
+        {
+            check = token => new ReleaseManager(new ReleaseSource(key, new UpdateFixture(folder))).CheckAsync(token, args);
+#else
+        if (!demo && log == null && ReleaseSource.PublicKey is { } key &&
+            Velopack.Locators.VelopackLocator.Current.AppId == ReleaseSource.Package)
+        {
+            check = token => new ReleaseManager(new ReleaseSource(key)).CheckAsync(token);
+#endif
+            initial = new UpdateJournal(store.FilePath).Recover(AppBuild.Version, () =>
+                FileVersionInfo.GetVersionInfo(Peer("Settings")).ProductVersion?.Split('+')[0] ?? "");
+        }
         store.Load();
         var state = new AgentState(store, demo);
+        state.ConfigureUpdates(check, initial);
+#if ZANCELL_UPDATE_TEST
+        if (check != null) state.Restarting += new UpdateFixture(folder).PauseForInterruption;
+#endif
         var monitor = new DeviceMonitor();
         if (demo)
         {
@@ -121,7 +143,8 @@ internal static class Program
         using var window = new AgentWindow(state, monitor, demo, mode, trace != null ? Record : null, benchmark);
         var listen = Task.Run(() => state.ListenAsync(pipe, stop.Token));
         var devices = demo ? Task.CompletedTask : Task.Run(() => monitor.RunAsync(state.Update, stop.Token));
-        if (settings) PostMessageW(window.Handle, App + 5);
+        if (initial.Phase is UpdatePhase.Failed or UpdatePhase.Installed) PostMessageW(window.Handle, App + 6);
+        else if (settings) PostMessageW(window.Handle, App + 5);
         if (log != null)
         {
             Record($"Agent ready, screen={GetSystemMetrics(0)}x{GetSystemMetrics(1)}, monitors={GetSystemMetrics(80)}");

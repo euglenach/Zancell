@@ -115,22 +115,85 @@ public sealed class LayoutTests
             Render();
             Choose("nav-0");
             Choose("select-a");
-            Assert.Contains(view.Controls, c => c.Key == "show");
+            Assert.True(Assert.Single(view.Controls, c => c.Key == "show").Checked);
             view.Scroll(w - 1, 1000);
             Render();
             Assert.Contains(view.Controls, c => c.Key == "right");
             Choose("nav-1");
-            Choose("nav-2");
             Choose("nav-3");
+            Assert.Equal(["nav-0", "nav-1", "nav-3"],
+                view.Controls.Where(c => c.Key.StartsWith("nav-", StringComparison.Ordinal)).Select(c => c.Key));
+            Assert.True(Assert.Single(view.Controls, c => c.Key == "show-taskbar").Checked);
             Assert.Contains(view.Controls, c => c.Key == "lang-0");
             Assert.Equal(model.Text[nameof(Core.Localization.Strings.CheckNow)],
                 Assert.Single(view.Controls, c => c.Key == "updates").Title);
+            model.Receive(snapshot with { Devices = [], InTray = true });
+            Render();
+            Assert.True(Assert.Single(view.Controls, c => c.Key == "show-taskbar").Checked);
             model.Disconnected();
             Render();
+            Assert.DoesNotContain(view.Controls, c => c.Key == "show-taskbar");
             Assert.DoesNotContain(view.Controls, c => c.Key.StartsWith("lang-", StringComparison.Ordinal));
+            model.Receive(snapshot with { ReadOnly = true });
+            Render();
+            Assert.DoesNotContain(view.Controls, c => c.Key == "show-taskbar");
             model.Receive(snapshot);
             Render();
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(Modes))]
+    public void TaskbarTogglePreservesDeviceChoicesAndIgnoresTemporaryRetreat(string language, bool light, uint dpi)
+    {
+        var sent = new List<Message>();
+        var model = new SettingsModel { Send = sent.Add };
+        var off = new AppSettings
+        {
+            Language = language, Theme = Theme.Dark, Placement = Placement.Tray,
+            Devices = [new("a") { Show = false }, new("b") { Color = Accent.Mint }]
+        };
+        var on = off with { Placement = Placement.Automatic };
+        model.Receive(new(MessageType.Snapshot)
+        {
+            Settings = off, Language = language, Devices = Examples, InTray = true
+        });
+        using var view = new SettingsView(model);
+        using var frame = new Frame(Native.Px(570, dpi), Native.Px(430, dpi));
+        void Render()
+        {
+            view.Draw(frame.Canvas, frame.Bitmap.Width, frame.Bitmap.Height, dpi, Palette.Create(light, false), light);
+            frame.Flush();
+        }
+        Control Find(string key) => Assert.Single(view.Controls, c => c.Key == key);
+        Render();
+        Find("nav-3").Invoke();
+        Render();
+        Assert.False(Find("show-taskbar").Checked);
+        Find("show-taskbar").Invoke();
+        var first = Assert.Single(sent);
+        Assert.Equal(MessageType.UpdateSettings, first.Type);
+        Assert.True(on.SameValues(first.Settings!));
+        model.Receive(first with { Type = MessageType.SettingsChanged, Revision = 1, Language = language });
+        model.Receive(new(MessageType.DevicesChanged) { InTray = true });
+        Render();
+        Assert.True(Find("show-taskbar").Checked);
+
+        Find("show-taskbar").Invoke();
+        Assert.True(off.SameValues(sent[1].Settings!));
+        model.Receive(sent[1] with
+        {
+            Type = MessageType.Error, Error = Problem.SaveFailed, Settings = on, Language = language, InTray = true
+        });
+        Render();
+        Assert.True(Find("show-taskbar").Checked);
+        Assert.True(Find("updates").Bounds.Bottom < Find("retry").Bounds.Top);
+        Find("retry").Invoke();
+        Assert.True(off.SameValues(sent[2].Settings!));
+        model.Receive(sent[2] with { Type = MessageType.SettingsChanged, Revision = 2, Language = language, InTray = true });
+        Render();
+        Assert.False(Find("show-taskbar").Checked);
+        Assert.DoesNotContain(view.Controls, c => c.Key == "retry");
     }
 
     [Fact]

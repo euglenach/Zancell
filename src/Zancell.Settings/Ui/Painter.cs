@@ -5,8 +5,8 @@ using Zancell.Windows;
 
 namespace Zancell.Settings.Ui;
 
-internal enum Glyph { Devices, Appearance, Placement, General, Headphones, Mouse, Keyboard, Other,
-    Left, Right, Check, Undo, Minus, Plus, More, Arrow, Battery, Warning, Charge }
+internal enum Glyph { Devices, Appearance, General, Headphones, Mouse, Keyboard, Other,
+    Left, Right, Check, Undo, Minus, Plus, More, Arrow, Battery, Warning, Charge, Download }
 
 internal sealed class Painter : IDisposable
 {
@@ -14,7 +14,6 @@ internal sealed class Painter : IDisposable
     [
         "M4 4H11V15H2V6Q2 4 4 4 M6 18H9 M7 15V18 M16 6H19Q22 6 22 9V17Q22 20 19 20H16Q14 20 14 17V9Q14 6 16 6 M18 9V11",
         "M12 3A9 9 0 1 1 12 21A9 9 0 1 1 12 3 M12 3V21 M15 6V18 M18 8V16",
-        "M4 4H20Q22 4 22 6V18Q22 20 20 20H4Q2 20 2 18V6Q2 4 4 4 M2 15H22 M15 17.5H19",
         "M3 6H8 M13 6H21 M3 12H13 M18 12H21 M3 18H6 M11 18H21 M8 6A2 2 0 1 0 12 6A2 2 0 1 0 8 6 M13 12A2 2 0 1 0 17 12A2 2 0 1 0 13 12 M6 18A2 2 0 1 0 10 18A2 2 0 1 0 6 18",
         "M3 16V12A9 9 0 0 1 21 12V16 M5 13H8V21H5Q3 21 3 19V15Q3 13 5 13 M16 13H19Q21 13 21 15V19Q21 21 19 21H16Z",
         "M12 2A7 7 0 0 1 19 9V15A7 7 0 0 1 5 15V9A7 7 0 0 1 12 2 M12 6V10",
@@ -24,7 +23,8 @@ internal sealed class Painter : IDisposable
         "M4 10A8 8 0 1 1 6 18 M4 4V10H10", "M5 12H19", "M5 12H19 M12 5V19",
         "M5 12H5.2 M12 12H12.2 M19 12H19.2", "M6 9L12 15L18 9",
         "M2 6H19V18H2Z M22 10V14 M6 10V14 M10 10V14",
-        "M12 3L22 21H2Z M12 10V14 M12 17V17.1", "M14 2L4 14H11L10 22L20 10H13Z"
+        "M12 3L22 21H2Z M12 10V14 M12 17V17.1", "M14 2L4 14H11L10 22L20 10H13Z",
+        "M12 3V15 M7 10L12 15L17 10 M4 16V19Q4 21 6 21H18Q20 21 20 19V16"
     ];
 
     private readonly SKPaint _paint = new() { IsAntialias = true, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round };

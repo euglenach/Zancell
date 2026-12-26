@@ -15,7 +15,7 @@ internal sealed class SettingsClient(SettingsModel model, Window window, string 
             {
                 await pipe.ConnectAsync(1200, token);
                 if (!LocalPipe.IsLocalServer(pipe)) throw new UnauthorizedAccessException();
-                await Protocol.WriteAsync(pipe, new(MessageType.GetSnapshot), token);
+                await Protocol.WriteAsync(pipe, Message.Hello, token);
                 var session = new PipeSession(pipe);
                 window.Post(() => model.Send = session.Send);
                 delay = 100;

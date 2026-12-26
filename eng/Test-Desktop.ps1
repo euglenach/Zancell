@@ -39,6 +39,21 @@ function Invoke-ZancellButton([string]$Id) {
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+function Switch-ZancellTaskbar([bool]$Show) {
+    $control = Find-ZancellControl 'show-taskbar'
+    $toggle = $control.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    $state = if ($Show) { [Windows.Automation.ToggleState]::On } else { [Windows.Automation.ToggleState]::Off }
+    $placement = if ($Show) { 'Automatic' } else { 'Tray' }
+    if ($toggle.Current.ToggleState -eq $state) { throw "Unexpected starting state: $state" }
+    $toggle.Toggle()
+    [void](Wait-ZancellCheck {
+        $toggle.Current.ToggleState -eq $state -and (Read-ZancellTestSettings).placement -eq $placement
+    } "saved taskbar toggle $state")
+    if ($Isolated) {
+        [void](Wait-ZancellCheck { [ZancellWindowTest]::Metric($hostWindow,7) -eq [int]$Show } "taskbar $state")
+    }
+}
+
 function Invoke-ZancellIndicatorClick([double]$At, [double]$ReleaseAt = $At) {
     $indicator = [ZancellWindowTest]::TestIndicator($hostWindow, $agent.Id, $Child.IsPresent)
     if ($indicator -eq [IntPtr]::Zero) { throw 'Missing test indicator' }
@@ -187,24 +202,23 @@ try {
     Invoke-ZancellButton 'nav-1'
     Invoke-ZancellButton 'theme-2'
     [void](Wait-ZancellCheck { (Read-ZancellTestSettings).theme -eq 'Dark' } 'dark theme')
-    Invoke-ZancellButton 'nav-2'
-    Invoke-ZancellButton 'place-1'
-    [void](Wait-ZancellCheck { (Read-ZancellTestSettings).placement -eq 'Tray' } 'tray')
-    if ($Isolated) {
-        [void](Wait-ZancellCheck { [ZancellWindowTest]::Metric($hostWindow,7) -eq 0 } 'retreat')
-    } else {
+    Invoke-ZancellButton 'nav-3'
+    Switch-ZancellTaskbar $false
+    if (!$Isolated) {
         $trayRows = @(Read-ZancellTray -List)
         if ($trayRows.Count -ne 6 -or $trayRows[1] -notmatch 'テスト A' -or $trayRows[2] -ne '') {
             throw "Tray list or order failed: $trayRows"
         }
     }
-    Invoke-ZancellButton 'place-0'
-    [void](Wait-ZancellCheck { (Read-ZancellTestSettings).placement -eq 'Automatic' } 'taskbar')
-    Invoke-ZancellButton 'nav-3'
+    Switch-ZancellTaskbar $true
     Invoke-ZancellButton 'lang-1'
     [void](Wait-ZancellCheck { $window.Current.Name -match 'Settings' -and
         (Read-ZancellTestSettings).language -eq 'en' } 'English window')
+    [void](Wait-ZancellCheck { (Find-ZancellControl 'show-taskbar').Current.Name -eq 'Show battery levels on the taskbar · On' } 'English toggle')
     if (!$Isolated -and ((Read-ZancellTray) -join '|') -cne 'Check for updates|Settings|Exit') { throw 'English Agent menu' }
+    Invoke-ZancellButton 'updates'
+    [void](Wait-ZancellCheck { (Find-ZancellControl 'update-back').Current.HelpText -match 'development build' } 'offline demo explanation')
+    Invoke-ZancellButton 'update-back'
     # Keep the last good file open without sharing delete access. File.Replace must fail,
     # leaving both the selected language and the on-disk version unchanged.
     $fileLock = [IO.File]::Open($settingsPath, 'Open', 'Read', 'Read')
@@ -218,7 +232,12 @@ try {
     Invoke-ZancellButton 'retry'
     [void](Wait-ZancellCheck { $window.Current.Name -match '設定' } 'Japanese window')
     if ((Read-ZancellTestSettings).language -ne 'ja') { throw 'The language retry was not saved' }
+    [void](Wait-ZancellCheck { (Find-ZancellControl 'show-taskbar').Current.Name -eq 'タスクバーにバッテリー残量を表示する・オン' } 'Japanese toggle')
     if (!$Isolated -and ((Read-ZancellTray) -join '|') -cne 'アプリ更新|設定|終了') { throw 'Japanese Agent menu' }
+    if (![ZancellWindowTest]::Updates($hostWindow,$agent.Id)) { throw 'Could not open updates from Agent' }
+    [void](Wait-ZancellCheck { (Find-ZancellControl 'update-back').Current.HelpText -match '開発版' } 'Japanese demo explanation')
+    Invoke-ZancellButton 'update-back'
+    Write-Output 'Verified both manual update routes and localized demo status'
     Invoke-ZancellButton 'lang-0'
     [void](Wait-ZancellCheck { (Read-ZancellTestSettings).language -eq 'system' } 'system language')
     Invoke-ZancellButton 'lang-2'
@@ -246,6 +265,8 @@ try {
     if ((Find-ZancellControl 'select-demo-b').Current.BoundingRectangle.Top -ge
         (Find-ZancellControl 'select-demo-a').Current.BoundingRectangle.Top) { throw 'Order was not restored.' }
     if ($window.Current.Name -notmatch '設定') { throw 'Language was not restored.' }
+    Invoke-ZancellButton 'nav-3'
+    Switch-ZancellTaskbar $false
     [void][ZancellWindowTest]::Close($hostWindow)
     if (!$again.WaitForExit(4000)) { throw 'Agent failed to close Settings' }
     Write-Output "UI Automation, single instance, reopen and shutdown verified in $session"
@@ -274,8 +295,11 @@ try {
             throw 'The restarted Agent did not restore name, order and menu language'
         }
     } else {
-        [void](Wait-ZancellCheck { [ZancellWindowTest]::Metric($hostWindow,7) -eq 1 } 'restored display')
+        if ([ZancellWindowTest]::Metric($hostWindow,7) -ne 0) { throw 'Taskbar was shown after restarting with the toggle off' }
     }
+    Invoke-ZancellButton 'nav-3'
+    Switch-ZancellTaskbar $true
+    Write-Output 'Verified the taskbar toggle survives a full restart and restores the display'
     [void][ZancellWindowTest]::Close($hostWindow)
     if (!$again.WaitForExit(4000)) { throw 'Restarted Settings did not close' }
     Write-Output 'Confirmed both processes restored the last saved settings'

@@ -47,6 +47,8 @@ internal sealed class AgentWindow : Window, IDisposable
         _tray = new(Handle, _text, benchmark);
         ObserveShell();
         _state.Changed += RefreshRequested;
+        _state.Restarting += FinishUpdate;
+        _state.ReopenUpdates += ShowUpdateFailure;
         Refresh(true);
     }
 
@@ -241,11 +243,17 @@ internal sealed class AgentWindow : Window, IDisposable
         Schedule(250);
     }
 
-    private void OpenSettings(string? deviceId = null)
+    private void FinishUpdate() => Post(() => DestroyWindow(Handle));
+    private void ShowUpdateFailure() => Post(() => OpenSettings(null, true));
+
+    private void OpenSettings(string? deviceId = null) => OpenSettings(deviceId, false);
+
+    private void OpenSettings(string? deviceId, bool updates)
     {
-        if (_stopping) return;
+        if (_stopping || _state.Preparing) return;
         if (_metrics != null) _metrics.Input = Stopwatch.GetTimestamp();
-        _state.RequestDevice(deviceId);
+        if (updates) _state.RequestUpdates();
+        else _state.RequestDevice(deviceId);
         string cls = _metrics != null ? WindowMetrics.SettingsClass : _demo ? "Zancell.Preview.Settings" : "Zancell.Settings";
         var existing = FindWindowW(cls, null);
         if (existing != 0)
@@ -278,9 +286,7 @@ internal sealed class AgentWindow : Window, IDisposable
         {
             case Tray.Settings: OpenSettings(); break;
             case Tray.Exit: PostMessageW(Handle, Close); break;
-            case Tray.Updates:
-                MessageBoxW(Handle, _text[nameof(Strings.NotPackaged)], _text[nameof(Strings.CheckUpdates)], 0x40);
-                break;
+            case Tray.Updates: OpenSettings(null, true); break;
         }
     }
 
@@ -368,8 +374,9 @@ internal sealed class AgentWindow : Window, IDisposable
                 if (w is 7 or 18) { _suspended = false; _monitor.Refresh(suspended: false); Rebuild(false); CheckShellStartup(); }
                 return 1;
             case App + 5: OpenSettings(); return 0;
+            case App + 6: OpenSettings(null, true); return 0;
             case Close:
-                if (_stopping) return 0;
+                if (_stopping || _state.Preparing) return 0;
                 _stopping = true;
                 if (_settings is { HasExited: false } current)
                 {
@@ -394,6 +401,8 @@ internal sealed class AgentWindow : Window, IDisposable
         if (_disposed) return;
         _disposed = true;
         _state.Changed -= RefreshRequested;
+        _state.Restarting -= FinishUpdate;
+        _state.ReopenUpdates -= ShowUpdateFailure;
         _indicator.Dispose();
         if (_testBar != 0) DestroyWindow(_testBar);
         _events.Dispose();

@@ -72,10 +72,7 @@ internal sealed partial class SettingsView
         bool enabled = model.CanEdit;
         Row(nameof(Strings.Visible), 0, y =>
         {
-            var box = R(right - 44, y - 12, 44, 24);
-            _p.Box(box, opt.Show ? C.Accent : C.Muted, 12);
-            _p.Dot(right - (opt.Show ? 12 : 32), y, 8.5f, opt.Show ? C.Background : C.Surface);
-            if (enabled) Add("show", box, Pair(T[nameof(Strings.Visible)], T[opt.Show ? nameof(Strings.On) : nameof(Strings.Off)]),
+            Toggle("show", R(right - 44, y - 12, 44, 24), T[nameof(Strings.Visible)], opt.Show,
                 () => Edit(opt with { Show = !opt.Show }));
         }, T[nameof(Strings.DisplayHint)]);
         Row(nameof(Strings.DeviceName), 1, y =>

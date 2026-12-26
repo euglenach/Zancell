@@ -24,7 +24,7 @@ public sealed class PipeTests
         async Task<Message> Snapshot(NamedPipeClientStream pipe)
         {
             await pipe.ConnectAsync(3000, token);
-            await Protocol.WriteAsync(pipe, new(MessageType.GetSnapshot), token);
+            await Protocol.WriteAsync(pipe, Message.Hello, token);
             return await Protocol.ReadAsync(pipe, token);
         }
 
@@ -78,7 +78,7 @@ public sealed class PipeTests
         {
             await pipe.ConnectAsync(3000, token);
             Assert.True(LocalPipe.IsLocalServer(pipe));
-            await Protocol.WriteAsync(pipe, new(MessageType.GetSnapshot), token);
+            await Protocol.WriteAsync(pipe, Message.Hello, token);
             model.Receive(await Protocol.ReadAsync(pipe, token));
         }
 
@@ -167,7 +167,7 @@ public sealed class PipeTests
         async Task<Message> Snapshot(NamedPipeClientStream pipe)
         {
             await Connect(pipe);
-            await Protocol.WriteAsync(pipe, new(MessageType.GetSnapshot), token);
+            await Protocol.WriteAsync(pipe, Message.Hello, token);
             var reply = await Protocol.ReadAsync(pipe, token);
             Assert.Equal(MessageType.Snapshot, reply.Type);
             return reply;

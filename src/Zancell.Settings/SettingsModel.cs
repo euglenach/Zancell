@@ -13,7 +13,7 @@ internal sealed class SettingsModel
     public string LanguageChoice { get; private set; } = "system";
     public bool Online { get; private set; }
     public bool ConnectedBefore { get; private set; }
-    public bool CanEdit => Online && !ReadOnly;
+    public bool CanEdit => Online && !ReadOnly && !Update.Applying && Update.Failure != UpdateFailure.Recovery;
     public bool InTray { get; private set; }
     public bool ReadOnly { get; private set; }
     public bool Demo { get; private set; }
@@ -24,6 +24,8 @@ internal sealed class SettingsModel
     public string? SelectedId { get; set; }
     public Action? Changed { get; set; }
     public Action<string>? DeviceRequested { get; set; }
+    public Action? UpdatesRequested { get; set; }
+    public UpdateStatus Update { get; private set; } = UpdateStatus.Idle;
     public Action? ExitRequested { get; set; }
     public Action<Message>? Send { get; set; }
     private AppSettings? _flight, _failed;
@@ -41,6 +43,18 @@ internal sealed class SettingsModel
             return;
         }
         if (message.Type == MessageType.Exit) { ExitRequested?.Invoke(); return; }
+        if (message.Type == MessageType.OpenUpdates)
+        {
+            if (Update.Phase == UpdatePhase.Installed) Update = UpdateStatus.Idle;
+            UpdatesRequested?.Invoke();
+            return;
+        }
+        if (message.Type == MessageType.UpdateStateChanged && message.Update != null)
+        {
+            Update = message.Update;
+            Changed?.Invoke();
+            return;
+        }
         if (message.Type == MessageType.OpenDevice)
         {
             RequestDevice(message.DeviceId);
@@ -60,6 +74,8 @@ internal sealed class SettingsModel
 
         // Acknowledging a preview that already matches disk need not rebuild the entire view.
         bool sameView = Online && !ShouldClose && message.Error == Problem.None && Error == Problem.None &&
+            (message.Type != MessageType.Snapshot || Update == (message.Update ?? UpdateStatus.Idle)) &&
+            !(Waiting && Update.Phase == UpdatePhase.Available) &&
             message.ReadOnly == ReadOnly && message.Demo == Demo && InTray == message.InTray &&
             LanguageChoice == saved.Language && Text.Language == message.Language && Draft.SameValues(saved) &&
             (message.Devices == null || Indicator.SameReadings(Devices, message.Devices));
@@ -82,8 +98,31 @@ internal sealed class SettingsModel
         }
         else Submit();
         if (Error != Problem.None) ShouldClose = false;
-        if (snapshot) RequestDevice(message.DeviceId);
+        if (snapshot)
+        {
+            Update = message.Update ?? UpdateStatus.Idle;
+            if (message.ShowUpdates) UpdatesRequested?.Invoke();
+            else RequestDevice(message.DeviceId);
+        }
         if (!sameView) Changed?.Invoke();
+    }
+
+    public void CheckForUpdates()
+    {
+        if (!Online || Update.Busy || Update.Failure == UpdateFailure.Recovery) return;
+        Update = new(UpdatePhase.Checking);
+        Send?.Invoke(new(MessageType.CheckForUpdates));
+        Changed?.Invoke();
+    }
+
+    public void ChooseUpdate(bool install)
+    {
+        if (!Online || Update is not { Phase: UpdatePhase.Available, Version: { } version }) return;
+        if (install && (!CanEdit || Waiting || Error != Problem.None)) return;
+        Update = install ? new(UpdatePhase.Downloading, version, 0) : UpdateStatus.Idle;
+        Send?.Invoke(new(install ? MessageType.ApplyUpdate : MessageType.DeferUpdate)
+            { TargetVersion = version, Revision = _revision });
+        Changed?.Invoke();
     }
 
     private void RequestDevice(string? id)

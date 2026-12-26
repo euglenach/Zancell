@@ -1,0 +1,28 @@
+name: Windows checks
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet restore Zancell.slnx
+      - name: Test settings, IPC and translation contracts
+        run: dotnet test tests/Zancell.Tests -c Release --no-restore
+      - name: Publish and verify both Native AOT apps
+        shell: pwsh
+        run: ./eng/Verify.ps1

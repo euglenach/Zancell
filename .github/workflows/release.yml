@@ -1,0 +1,86 @@
+name: Windows release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    environment: release-signing
+    env:
+      PUBLIC_KEY: ${{ vars.ZANCELL_UPDATE_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate tag, notes and previous signed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./eng/GitHubRelease.ps1
+          $version = Get-ZancellVersion $env:GITHUB_REF_NAME
+          if (!$env:PUBLIC_KEY) { throw 'Missing ZANCELL_UPDATE_PUBLIC_KEY' }
+          [void](Read-ZancellNotes "releases/$version.json")
+          Get-ZancellPrevious $env:GITHUB_REF_NAME $env:PUBLIC_KEY artifacts/previous
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet restore Zancell.slnx
+      - run: dotnet tool restore
+      - name: Run application and translation checks
+        run: dotnet test tests/Zancell.Tests -c Release --no-restore "-p:Version=$env:APP_VERSION"
+      - name: Verify versioned Native AOT applications
+        run: ./eng/Verify.ps1 -BundleName release -Version $env:APP_VERSION -UpdatePublicKey $env:PUBLIC_KEY
+      - name: Sign and verify the installer, archive, packages and feed
+        env:
+          ZANCELL_SIGNING_PFX: ${{ secrets.ZANCELL_SIGNING_PFX }}
+        run: |
+          $previous = if (Test-Path -LiteralPath artifacts/previous) { 'artifacts/previous' }
+          ./eng/Build-Release.ps1 -Tag $env:GITHUB_REF_NAME -Bundle artifacts/release -PublicKey $env:PUBLIC_KEY -Previous $previous -Output artifacts/verified
+      - name: Check release failure handling without network
+        run: ./eng/Test-ReleaseFlow.ps1 -Directory artifacts/verified -PublicKey $env:PUBLIC_KEY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-windows
+          path: artifacts/verified/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-windows
+          path: artifacts/verified
+      - name: Verify draft assets and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLIC_KEY: ${{ vars.ZANCELL_UPDATE_PUBLIC_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./eng/GitHubRelease.ps1
+          Publish-ZancellRelease $env:GITHUB_REF_NAME $env:GITHUB_SHA $env:PUBLIC_KEY artifacts/verified

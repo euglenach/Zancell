@@ -5,11 +5,19 @@ using Zancell.Windows;
 
 namespace Zancell.Settings.Ui;
 
-internal sealed record Control(string Key, SKRect Bounds, string Title, Action Invoke, bool Edit = false);
+internal sealed record Control(string Key, SKRect Bounds, string Title, Action Invoke, bool Edit = false,
+    bool? Checked = null);
 
 internal sealed partial class SettingsView(SettingsModel model) : IDisposable
 {
-    private enum Tab { Devices, Appearance, Placement, General }
+    private enum Tab { Devices, Appearance, General, Updates }
+    // Keep automation IDs stable when a page is removed or reordered.
+    private static readonly (Tab Page, Glyph Icon, string Id, string Label)[] Navigation =
+    [
+        (Tab.Devices, Glyph.Devices, "nav-0", nameof(Strings.Devices)),
+        (Tab.Appearance, Glyph.Appearance, "nav-1", nameof(Strings.Appearance)),
+        (Tab.General, Glyph.General, "nav-3", nameof(Strings.General))
+    ];
     private Tab _page;
     private bool _details, _revealSelection;
     private int _scroll, _listScroll, _previewScroll, _scrollMax, _listMax;
@@ -29,7 +37,6 @@ internal sealed partial class SettingsView(SettingsModel model) : IDisposable
     public bool IsLight { get; private set; }
     public bool TaskbarLight { get; set; }
     public Action? RequestFrame;
-    public Action? CheckUpdates;
 
     private static SKRect R(float x, float y, float w, float h) => SKRect.Create(x, y, w, h);
     private static Glyph Icon(DeviceKind kind) => kind switch
@@ -45,10 +52,20 @@ internal sealed partial class SettingsView(SettingsModel model) : IDisposable
         item.Low ? C.Warning : item.Options.Color == Accent.Auto ? C.Ink : Palette.Swatch(item.Options.Color, IsLight);
     private SKColor Feedback(string id, SKColor normal) => id == Pressed ? C.Edge : id == Hover ? C.Hover : normal;
 
-    private void Add(string id, SKRect box, string name, Action action, bool edit = false)
+    private void Add(string id, SKRect box, string name, Action action, bool edit = false, bool? isChecked = null)
     {
-        Controls.Add(new(id, box, name, action, edit));
+        Controls.Add(new(id, box, name, action, edit, isChecked));
         if (Focus == id) _p.Box(box, C.Accent, 7, 1.6f);
+    }
+
+    private void Toggle(string key, SKRect target, string title, bool on, Action change, float inset = 0)
+    {
+        float right = target.Right - inset;
+        var track = on ? C.Accent : C.Muted;
+        _p.Box(right - 44, target.MidY - 12, 44, 24, model.CanEdit ? track : track.WithAlpha(120), 12);
+        _p.Dot(right - (on ? 12 : 32), target.MidY, 8.5f, on ? C.Background : C.Surface);
+        if (model.CanEdit)
+            Add(key, target, Pair(title, T[on ? nameof(Strings.On) : nameof(Strings.Off)]), change, isChecked: on);
     }
 
     private void Button(string key, SKRect box, string title, Action action, Glyph? glyph = null,
@@ -66,6 +83,11 @@ internal sealed partial class SettingsView(SettingsModel model) : IDisposable
     public void Draw(SKCanvas canvas, int width, int height, uint dpi, Palette palette, bool light)
     {
         _dpi = dpi;
+        if (_page != Tab.Updates)
+        {
+            _paragraph = null;
+            UpdateDescription = null;
+        }
         IsLight = light;
         _p.Begin(canvas, width, height, dpi / 96f, palette);
         Controls.Clear();
@@ -83,6 +105,7 @@ internal sealed partial class SettingsView(SettingsModel model) : IDisposable
             if (_list > 0 || !_details) DeviceList(_sidebar, _list > 0 ? _list : _p.Width - _sidebar);
             if (_list > 0 || _details) Details(_sidebar + _list, _p.Width - _sidebar - _list);
         }
+        else if (_page == Tab.Updates) Updates();
         else Preferences();
         if (notice) Notice();
     }
@@ -96,18 +119,16 @@ internal sealed partial class SettingsView(SettingsModel model) : IDisposable
         bool compact = _sidebar < 100;
         if (!compact) _p.Text(T[nameof(Strings.AppName)], 60, 36, _sidebar - 68, C.Ink, 19, true);
 
-        string[] labels = [nameof(Strings.Devices), nameof(Strings.Appearance), nameof(Strings.Placement), nameof(Strings.General)];
-        for (int i = 0; i < labels.Length; i++)
+        for (int i = 0; i < Navigation.Length; i++)
         {
-            Tab tab = (Tab)i;
-            bool current = _page == tab;
-            string key = "nav-" + i;
+            var (tab, icon, key, labelKey) = Navigation[i];
+            bool current = _page == tab || (_page == Tab.Updates && tab == Tab.General);
             var b = R(10, 83 + 46 * i, _sidebar - 20, 40);
             var fg = current ? C.Accent : C.Muted;
             _p.Box(b, Feedback(key, current ? C.Selected : C.Background), 8);
             if (current) _p.Box(b.Left, b.MidY - 8, 3, 16, C.Accent, 1.5f);
-            _p.Icon((Glyph)i, 33, b.MidY, 19, fg);
-            string label = T[labels[i]];
+            _p.Icon(icon, 33, b.MidY, 19, fg);
+            string label = T[labelKey];
             if (!compact) _p.Text(label, 53, b.MidY, _sidebar - 68, current ? C.Ink : C.Muted, 14, current);
             Add(key, b, current ? Pair(label, T[nameof(Strings.Selected)]) : label, () =>
             {
@@ -191,6 +212,12 @@ internal sealed partial class SettingsView(SettingsModel model) : IDisposable
 
     public bool Scroll(float x, int pixels)
     {
+        if (_page == Tab.Updates)
+        {
+            int old = _scroll;
+            _scroll = Math.Clamp(_scroll + pixels, 0, _scrollMax);
+            return old != _scroll;
+        }
         if (_page != Tab.Devices) return false;
         if (x >= _sidebar && (x < _sidebar + _list || (_list == 0 && !_details)))
         {

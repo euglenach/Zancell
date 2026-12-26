@@ -36,8 +36,11 @@ internal sealed unsafe partial class SettingsWindow : Window, IDisposable
         _owner = this;
         _view = new(model);
         _view.RequestFrame = Refresh;
-        _view.CheckUpdates = () => MessageBoxW(Handle, _model.Text[nameof(Strings.NotPackaged)],
-            _model.Text[nameof(Strings.CheckUpdates)], 0x40);
+        model.UpdatesRequested = () =>
+        {
+            if (_editId != null && GetFocus() != 0) SetFocus(Handle);
+            _view.OpenUpdates(showResult: true);
+        };
         model.Changed = ModelChanged;
         model.DeviceRequested = id =>
         {
@@ -163,7 +166,7 @@ internal sealed unsafe partial class SettingsWindow : Window, IDisposable
                     x, y, width, height, Handle, ++_nextId, Instance, 0);
                 if (h == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
                 _handles[control.Key] = h;
-                _providers[h] = new ControlProvider(h, control.Key, control.Edit);
+                _providers[h] = new ControlProvider(h, control.Key, control.Edit, control.Checked.HasValue);
                 SetWindowSubclass(h, &ControlProc, 1, 0);
             }
             else
@@ -175,8 +178,9 @@ internal sealed unsafe partial class SettingsWindow : Window, IDisposable
             }
             _buttons[h] = control;
             _providers[h].Label = control.Title;
-            if (control.Key == "show")
-                _providers[h].Checked = Array.Find(_model.Draft.Devices, d => d.Id == _model.SelectedId)?.Show ?? true;
+            _providers[h].Help = control.Key is "update-back" or "update-later" or "update-install" or "update-retry"
+                ? _view.UpdateDescription : null;
+            if (control.Checked is bool value) _providers[h].Checked = value;
             if (control.Edit) SyncEdit(h, create);
             InvalidateRect(h, null, 0);
         }

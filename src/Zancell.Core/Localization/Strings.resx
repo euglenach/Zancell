@@ -5,7 +5,6 @@
   <data name="AppName" xml:space="preserve"><value>Zancell</value></data>
   <data name="Devices" xml:space="preserve"><value>Devices</value></data>
   <data name="Appearance" xml:space="preserve"><value>Appearance</value></data>
-  <data name="Placement" xml:space="preserve"><value>Placement</value></data>
   <data name="General" xml:space="preserve"><value>General</value></data>
   <data name="Settings" xml:space="preserve"><value>Settings</value></data>
   <data name="Exit" xml:space="preserve"><value>Exit</value></data>
@@ -61,10 +60,9 @@
   <data name="SettingsTitle" xml:space="preserve"><value>Zancell  ·  Settings</value></data>
   <data name="Taskbar" xml:space="preserve"><value>Taskbar</value></data>
   <data name="Tray" xml:space="preserve"><value>Notification area</value></data>
-  <data name="AutoPlacement" xml:space="preserve"><value>Near the system tray</value></data>
-  <data name="TrayHint" xml:space="preserve"><value>Open Zancell in the notification area to see all devices.</value></data>
-  <data name="AutoHint" xml:space="preserve"><value>Use free space on the primary taskbar when available.</value></data>
-  <data name="CurrentPlacement" xml:space="preserve"><value>Current location</value></data>
+  <data name="ShowTaskbarBattery" xml:space="preserve"><value>Show battery levels on the taskbar</value></data>
+  <data name="TrayHint" xml:space="preserve"><value>Click the Z icon in the system tray to see battery levels.</value></data>
+  <data name="AutoHint" xml:space="preserve"><value>Levels appear when the main taskbar has room.</value></data>
   <data name="EnabledDevices" xml:space="preserve"><value>{0} of {1} shown</value></data>
   <data name="Connecting" xml:space="preserve"><value>Connecting…</value></data>
   <data name="Reconnecting" xml:space="preserve"><value>Reconnecting to the agent…</value></data>
@@ -97,7 +95,6 @@
   <data name="CurrentVersion" xml:space="preserve"><value>Current version</value></data>
   <data name="ThemeHint" xml:space="preserve"><value>Choose how the settings window looks.</value></data>
   <data name="RegionalHint" xml:space="preserve"><value>Dates and numbers follow your Windows regional settings.</value></data>
-  <data name="PlaceHint" xml:space="preserve"><value>Keep the battery level within reach.</value></data>
   <data name="UpdateHint" xml:space="preserve"><value>See installed version and available updates.</value></data>
   <data name="DeviceCount" xml:space="preserve"><value>{0} connected</value></data>
   <data name="ShowList" xml:space="preserve"><value>Device list</value></data>
@@ -105,5 +102,24 @@
   <data name="DisplayHint" xml:space="preserve"><value>Show the icon and battery level</value></data>
   <data name="ErrorName" xml:space="preserve"><value>Enter a name of up to 64 characters.</value></data>
   <data name="Working" xml:space="preserve"><value>Saving…</value></data>
-  <data name="PositionHelp" xml:space="preserve"><value>Zancell always stays available in the notification area.</value></data>
+  <data name="UpdateTitle" xml:space="preserve"><value>App updates</value></data>
+  <data name="UpdateUnavailable" xml:space="preserve"><value>Updates unavailable</value></data>
+  <data name="UpdateChecking" xml:space="preserve"><value>Checking for updates…</value></data>
+  <data name="UpdateCurrent" xml:space="preserve"><value>Zancell is up to date</value></data>
+  <data name="UpdateAvailable" xml:space="preserve"><value>Version {0} is available</value></data>
+  <data name="UpdateInstall" xml:space="preserve"><value>Update now</value></data>
+  <data name="UpdateLater" xml:space="preserve"><value>Later</value></data>
+  <data name="UpdateChanges" xml:space="preserve"><value>What’s new</value></data>
+  <data name="UpdateDownload" xml:space="preserve"><value>Downloading {0}  ·  {1:P0}</value></data>
+  <data name="UpdatePreparing" xml:space="preserve"><value>Preparing to restart…</value></data>
+  <data name="UpdateRestartHint" xml:space="preserve"><value>Zancell will restart when the update is ready.</value></data>
+  <data name="UpdateInstalled" xml:space="preserve"><value>Updated to version {0}</value></data>
+  <data name="UpdateFailed" xml:space="preserve"><value>Update failed</value></data>
+  <data name="UpdateConnection" xml:space="preserve"><value>Could not reach the release server. Check your connection and try again. Your current version is still running.</value></data>
+  <data name="UpdateVerification" xml:space="preserve"><value>The update could not be verified. Your current version is still running. Try again later.</value></data>
+  <data name="UpdateStorage" xml:space="preserve"><value>Could not save the update or back up your settings. Check free space and file permissions, then try again.</value></data>
+  <data name="UpdateSettingsOpen" xml:space="preserve"><value>Settings could not close safely. Finish any edits and try again. No update was applied.</value></data>
+  <data name="UpdateApply" xml:space="preserve"><value>The previous version and settings were kept. Close other copies of Zancell and try again.</value></data>
+  <data name="UpdateRecovery" xml:space="preserve"><value>The installed files or settings could not be restored. Keep the settings backup and reinstall the matching version.</value></data>
+  <data name="UpdateOnlyManual" xml:space="preserve"><value>Zancell checks for updates only when you ask.</value></data>
 </root>

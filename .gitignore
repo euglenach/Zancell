@@ -9,5 +9,8 @@ REQUIREMENTS.md
 /.vs/
 /.idea/
 /artifacts/
+*.pfx
+*.p12
+*.key
 *.user
 *.suo

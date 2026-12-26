@@ -30,6 +30,9 @@ public static partial class LocalPipe
     public static bool IsLocalClient(NamedPipeServerStream server) =>
         GetNamedPipeClientSessionId(server.SafePipeHandle, out var id) && id == Session;
 
+    public static int ClientProcess(NamedPipeServerStream server) =>
+        GetNamedPipeClientProcessId(server.SafePipeHandle, out uint pid) ? (int)pid : 0;
+
     public static bool IsLocalServer(NamedPipeClientStream client) =>
         GetNamedPipeServerSessionId(client.SafePipeHandle, out var id) && id == Session;
 
@@ -37,6 +40,8 @@ public static partial class LocalPipe
     private static partial bool ProcessIdToSessionId(uint pid, out uint id);
     [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool GetNamedPipeClientSessionId(SafePipeHandle handle, out uint id);
+    [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetNamedPipeClientProcessId(SafePipeHandle handle, out uint pid);
     [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool GetNamedPipeServerSessionId(SafePipeHandle handle, out uint id);
 }

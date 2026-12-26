@@ -133,7 +133,7 @@ internal static class Program
 #if ZANCELL_UPDATE_TEST
         if (check != null) state.Restarting += new UpdateFixture(folder).PauseForInterruption;
 #endif
-        var monitor = new DeviceMonitor();
+        var monitor = new DeviceMonitor(state.Update);
         if (demo)
         {
             state.Update([new("demo-a", "", DeviceKind.Headphones, Transport.Bluetooth,
@@ -142,7 +142,7 @@ internal static class Program
         }
         using var window = new AgentWindow(state, monitor, demo, mode, trace != null ? Record : null, benchmark);
         var listen = Task.Run(() => state.ListenAsync(pipe, stop.Token));
-        var devices = demo ? Task.CompletedTask : Task.Run(() => monitor.RunAsync(state.Update, stop.Token));
+        var devices = demo ? Task.CompletedTask : Task.Run(() => monitor.RunAsync(stop.Token));
         if (initial.Phase is UpdatePhase.Failed or UpdatePhase.Installed) PostMessageW(window.Handle, App + 6);
         else if (settings) PostMessageW(window.Handle, App + 5);
         if (log != null)
@@ -189,7 +189,7 @@ internal static class Program
                 if (row.Transport is Transport.Receiver or Transport.Wired)
                     Trace($"{row.Transport} {row.Connection} percent={row.Percent} stale={row.Stale} charging={row.Charging}");
         }
-        try { await new DeviceMonitor().RunAsync(Report, stop.Token, Trace); }
+        try { await new DeviceMonitor(Report).RunAsync(stop.Token, Trace); }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         Trace("End");
         return 0;

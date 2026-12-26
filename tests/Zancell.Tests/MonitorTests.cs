@@ -176,20 +176,159 @@ public sealed class MonitorTests
         Assert.Equal(62000, source.Due);
     }
 
+    [Theory]
+    [InlineData(90)]
+    [InlineData(0)]
+    public void SleepRejectsOldAndUndatedSamplesUntilThereIsANewMeasurement(int level)
+    {
+        var clock = new Clock();
+        var source = new DeviceMonitor.Source(clock);
+        var cached = Buds with { Percent = 90, ObservedAt = clock.Now.AddMinutes(-3), Charging = true };
+        source.Accept([cached], 0);
+        Assert.True(source.SuspendBluetooth());
+        var waiting = cached with { Percent = null, Charging = null, ObservedAt = null };
+        Assert.Equal(waiting, Assert.Single(source.Rows));
+
+        var sleep = clock.Now;
+        clock.Now = sleep.AddMinutes(1);
+        source.Reset();
+        source.Accept(null, 60000);
+        Assert.Equal(waiting with { Connection = LinkState.Unknown }, Assert.Single(source.Rows));
+        source.Accept([cached, cached with { ObservedAt = null }, cached with { ObservedAt = sleep }], source.Due);
+        Assert.Equal(waiting, Assert.Single(source.Rows));
+
+        // A report may precede the resume messages or another device change.
+        var fresh = Buds with { Percent = (byte)level, ObservedAt = sleep.AddSeconds(40) };
+        source.Reset();
+        source.Accept([cached, fresh, cached], 65000);
+        Assert.Equal(fresh, Assert.Single(source.Rows));
+        Assert.Equal(125000, source.Due);
+        source.Accept([cached], source.Due);
+        Assert.Equal(fresh with { Stale = true }, Assert.Single(source.Rows));
+        Assert.True(source.SuspendBluetooth());
+        source.Accept([fresh], source.Due);
+        Assert.Equal(waiting, Assert.Single(source.Rows));
+    }
+
+    [Fact]
+    public void ResumeChecksMissingDevicesBrieflyAndLimitsTheWaitForConnectedBluetooth()
+    {
+        var clock = new Clock();
+        var source = new DeviceMonitor.Source(clock);
+        var old = Buds with { ObservedAt = clock.Now.AddMinutes(-1) };
+        var other = old with { Id = "other" };
+        source.Accept([old, other], 0);
+        source.SuspendBluetooth();
+        source.Reset();
+        clock.Now = clock.Now.AddMinutes(1);
+        var first = old with { ObservedAt = clock.Now };
+        source.Accept([first], 60000);
+        Assert.Equal(62000, source.Due);
+        Assert.Equal(LinkState.Disconnected, source.Rows.Single(d => d.Id == other.Id).Connection);
+        foreach (int seconds in new[] { 5, 10, 10, 10 })
+        {
+            long now = source.Due;
+            source.Accept([first, other], now);
+            Assert.Equal(now + seconds * 1000, source.Due);
+            Assert.Equal(first, source.Rows.Single(d => d.Id == old.Id));
+            Assert.Null(source.Rows.Single(d => d.Id == other.Id).Percent);
+        }
+        // A connected headset may retain the same pre-sleep HFP property
+        // for minutes. Slow down after recovery, but don't wait five minutes.
+        source.Accept([first, other], 180000);
+        Assert.Equal(210000, source.Due);
+        source.Accept([first, other], source.Due);
+        Assert.Equal(240000, source.Due);
+        var next = source.Due;
+        var second = other with { ObservedAt = clock.Now.AddSeconds(1) };
+        source.Accept([first, second], next);
+        Assert.Equal(next + 60000, source.Due);
+        Assert.Equal([first, second], source.Rows);
+    }
+
+    [Fact]
+    public void LateBluetoothReconnectIsDetectedWithoutAnotherDeviceChange()
+    {
+        var clock = new Clock();
+        var source = new DeviceMonitor.Source(clock);
+        var cached = Buds with { ObservedAt = clock.Now.AddMinutes(-3) };
+        var sleep = clock.Now;
+        source.Accept([cached], 0);
+        source.SuspendBluetooth();
+        const long resume = 3_600_000;
+
+        void Scan(long time, List<Device> samples)
+        {
+            clock.Now = sleep.AddMilliseconds(time);
+            source.Accept(samples, time);
+        }
+
+        // Adapter startup can cause several notifications before the
+        // headset reconnects. Do not exhaust the retry window on that burst.
+        foreach (int offset in new[] { 0, 400, 800, 1200, 3600 })
+        {
+            source.Reset();
+            Scan(resume + offset, []);
+        }
+        const long reconnected = resume + 80_000;
+        while (source.Due < reconnected)
+        {
+            long next = source.Due;
+            Scan(next, []);
+            Assert.InRange(source.Due - next, 1, 10_000);
+        }
+        Assert.InRange(source.Due - reconnected, 0, 10_000);
+        // A reading after suspend but before the last confirmed disconnect
+        // still belongs to an earlier connection.
+        var delayed = cached with { ObservedAt = clock.Now.AddSeconds(-1) };
+        Scan(source.Due, [cached, delayed]);
+        Assert.Null(Assert.Single(source.Rows).Percent);
+        var fresh = cached with { ObservedAt = clock.Now.AddSeconds(1) };
+        var check = source.Due;
+        Scan(check, [fresh]);
+        Assert.Equal(fresh, Assert.Single(source.Rows));
+        Assert.Equal(check + 60_000, source.Due);
+    }
+
+    [Fact]
+    public void ResumeDoesNotPollDisconnectedDevicesIndefinitely()
+    {
+        var source = new DeviceMonitor.Source();
+        source.Accept([Buds], 0);
+        source.SuspendBluetooth();
+        source.Reset();
+        foreach (int seconds in new[] { 2, 5, 10 })
+        {
+            long now = source.Due;
+            source.Accept([], now);
+            Assert.Equal(now + seconds * 1000, source.Due);
+        }
+        source.Reset();
+        source.Accept([], 119000);
+        Assert.Equal(120000, source.Due);
+        source.Accept([], source.Due);
+        Assert.Equal(420000, source.Due);
+        source.Accept([], source.Due);
+        Assert.Equal(720000, source.Due);
+        Assert.False(source.SuspendBluetooth());
+        source.Accept([], source.Due);
+        Assert.Equal(1020000, source.Due);
+    }
+
     [Fact]
     public async Task AQuickWirelessReconnectResetsOnlyThatMouseWithoutRescanningBluetooth()
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-        var monitor = new DeviceMonitor();
         var other = Mouse with { Id = "other", Percent = 21 };
         int audioScans = 0, mouseScans = 0;
         var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var second = new TaskCompletionSource<Device[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var run = monitor.RunAsync(rows =>
+        var monitor = new DeviceMonitor(rows =>
         {
             if (rows.Length != 3) return;
             if (!first.TrySetResult()) second.TrySetResult(rows);
-        }, () => { audioScans++; return [Buds]; }, _ =>
+        });
+        var run = monitor.RunAsync(() => { audioScans++; return [Buds]; }, _ =>
         {
             if (++mouseScans == 1) return Task.FromResult<List<Device>>([Mouse, other]);
             return Task.FromResult<List<Device>>([
@@ -218,20 +357,55 @@ public sealed class MonitorTests
     }
 
     [Fact]
+    public async Task SuspensionInvalidatesBluetoothEvenIfReconnectedBeforeTheFirstScan()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var cached = Buds with { Percent = 90, ObservedAt = DateTimeOffset.UtcNow.AddMinutes(-3) };
+        var waiting = cached with { Percent = null, ObservedAt = null };
+        int scans = 0;
+        var afterResume = new TaskCompletionSource<Device[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Device[] snapshot = [];
+        var monitor = new DeviceMonitor(rows =>
+        {
+            Volatile.Write(ref snapshot, rows);
+            if (scans > 1) afterResume.TrySetResult(rows);
+        });
+        var run = monitor.RunAsync(() => { scans++; return [cached]; },
+            _ => Task.FromResult<List<Device>>([Mouse]), limit.Token);
+        try
+        {
+            Assert.Equal([cached, Mouse], Volatile.Read(ref snapshot));
+            monitor.Refresh(suspended: true);
+            var beforeScan = Volatile.Read(ref snapshot);
+            // Both power messages can arrive before the monitor wakes from its debounce.
+            monitor.Refresh(suspended: false);
+            var resumed = await afterResume.Task.WaitAsync(limit.Token);
+            Assert.Equal([waiting, Mouse], resumed);
+            Assert.Equal([waiting, Mouse], beforeScan);
+        }
+        finally
+        {
+            await limit.CancelAsync();
+            try { await run; } catch (OperationCanceledException) { }
+        }
+    }
+
+    [Fact]
     public async Task SuspendDiscardsPendingResultsAndResumeRefreshesBothTransports()
     {
-        var monitor = new DeviceMonitor();
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        Device? fresh = null;
         int scans = 0;
         var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var delayed = new TaskCompletionSource<List<Device>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var data = new TaskCompletionSource<Device[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstReading = new TaskCompletionSource<Device[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var run = monitor.RunAsync(rows =>
+        var monitor = new DeviceMonitor(rows =>
         {
             firstReading.TrySetResult(rows);
             if (rows.Any(d => d.Id == Mouse.Id)) data.TrySetResult(rows);
-        }, () => [Buds], ct =>
+        });
+        var run = monitor.RunAsync(() => [fresh ?? Buds], ct =>
         {
             if (Interlocked.Increment(ref scans) > 1) return Task.FromResult<List<Device>>([Mouse]);
             first.SetResult();
@@ -248,9 +422,10 @@ public sealed class MonitorTests
             await Task.Delay(500, limit.Token);
             Assert.False(data.Task.IsCompleted);
             Assert.Equal(1, scans);
+            fresh = Buds with { ObservedAt = DateTimeOffset.UtcNow };
             monitor.Refresh(suspended: false);
             var snapshot = await data.Task.WaitAsync(limit.Token);
-            Assert.Equal([Buds, Mouse], snapshot);
+            Assert.Equal([fresh, Mouse], snapshot);
             Assert.Equal(2, scans);
         }
         finally

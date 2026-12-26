@@ -1,5 +1,6 @@
 using System.IO.Pipes;
 using Zancell.Agent;
+using Zancell.Agent.Devices;
 using Zancell.Core;
 using Zancell.Settings;
 using Zancell.Windows;
@@ -24,6 +25,56 @@ public sealed class PipeTests
         var snapshot = await Protocol.ReadAsync(pipe, token);
         Assert.Equal(MessageType.Snapshot, snapshot.Type);
         return snapshot;
+    }
+
+    [Fact]
+    public async Task SleepClearsTheSettingsReadingAndOnlyBluetoothRetriesWithoutADeviceNotification()
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = stop.Token;
+        string name = LocalPipe.Name(true) + "." + Guid.NewGuid().ToString("N");
+        var directory = Directory.CreateTempSubdirectory("Zancell-sleep-");
+        var agent = new AgentState(new SettingsStore(Path.Combine(directory.FullName, "settings.json")), true);
+        var model = new SettingsModel();
+        var cached = new Device("a", "Audio", DeviceKind.Headphones, Transport.Bluetooth,
+            LinkState.Connected, 90, null, DateTimeOffset.UtcNow.AddMinutes(-3));
+        var mouse = new Device("m", "Mouse", DeviceKind.Mouse, Transport.Receiver, LinkState.Connected, 34);
+        int audioScans = 0, mouseScans = 0;
+        var monitor = new DeviceMonitor(agent.Update);
+        var run = monitor.RunAsync(
+            () => [++audioScans <= 2 ? cached : cached with { ObservedAt = DateTimeOffset.UtcNow }],
+            _ => { mouseScans++; return Task.FromResult<List<Device>>([mouse]); }, token);
+        var server = agent.ListenAsync(name, token);
+        try
+        {
+            using var pipe = LocalPipe.Client(name);
+            model.Receive(await ReadInitialSnapshotAsync(pipe, token));
+            Assert.Equal([cached, mouse], model.Devices);
+
+            monitor.Refresh(suspended: true);
+            model.Receive(await Protocol.ReadAsync(pipe, token));
+            Assert.Equal([cached with { Percent = null, ObservedAt = null }, mouse], model.Devices);
+            var cells = Indicator.Arrange(model.Devices, model.Draft, true);
+            Assert.Equal("—", model.Text.Percent(cells[0].Device.Percent));
+
+            monitor.Refresh(suspended: false);
+            // The cached scan must not trigger an update. The next change is
+            // a fresh measurement of the same level, with no USB wake-up.
+            model.Receive(await Protocol.ReadAsync(pipe, token));
+            Assert.Equal(3, audioScans);
+            Assert.Equal(2, mouseScans);
+            Assert.Equal(cached.Percent, model.Devices[0].Percent);
+            Assert.True(model.Devices[0].ObservedAt > cached.ObservedAt);
+            Assert.False(model.Devices[0].Stale);
+            Assert.Equal(mouse, model.Devices[1]);
+            Assert.Empty(directory.EnumerateFiles());
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            try { await Task.WhenAll(server, run); } catch (OperationCanceledException) { }
+            directory.Delete();
+        }
     }
 
     [Fact]

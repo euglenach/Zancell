@@ -57,17 +57,17 @@ internal sealed class DeviceMonitor
                 long now = Environment.TickCount64;
                 if (now >= audio.Due)
                 {
-                    List<Device> samples;
+                    List<Device>? samples;
                     try { samples = bluetooth(); }
-                    catch (IOException) { samples = audio.Unconfirmed(); }
+                    catch (IOException) { samples = null; }
                     // Display known values before waiting for a sleeping receiver.
                     Accept(audio, samples, version, now);
                 }
                 if (now >= mouse.Due && version == Interlocked.Read(ref _generation))
                 {
-                    List<Device> samples;
+                    List<Device>? samples;
                     try { samples = await receiver(token); }
-                    catch (IOException) { samples = mouse.Unconfirmed(); }
+                    catch (IOException) { samples = null; }
                     Accept(mouse, samples, version, now);
                 }
                 wait = (int)Math.Max(0, Math.Min(audio.Due, mouse.Due) - Environment.TickCount64);
@@ -86,7 +86,7 @@ internal sealed class DeviceMonitor
             }
         }
 
-        void Accept(Source source, List<Device> samples, long version, long started)
+        void Accept(Source source, List<Device>? samples, long version, long started)
         {
             lock (_gate)
             {
@@ -101,25 +101,30 @@ internal sealed class DeviceMonitor
 
     // Keep retries local to the failed transport. A sleeping mouse must not cause
     // extra Bluetooth scans or delay updates from the earbuds.
-    internal sealed class Source
+    internal sealed class Source(TimeProvider? clock = null)
     {
         public Device[] Rows { get; private set; } = [];
         public long Due { get; private set; }
         private int _failures;
+        private Dictionary<string, DateTimeOffset>? _bluetoothDisconnects;
 
         public void Reset() { Due = 0; _failures = 0; }
 
-        public List<Device> Unconfirmed() => Rows.Select(d => d.Connection == LinkState.Disconnected ? d :
+        private List<Device> Unconfirmed() => Rows.Select(d => d.Connection == LinkState.Disconnected ? d :
             d with { Connection = LinkState.Unknown, Percent = null, Charging = null }).ToList();
 
-        public void Accept(List<Device> samples, long now, HashSet<string>? lostLinks = null)
+        // An empty scan confirms disappearance. A failed scan (null) provides no new link evidence.
+        public void Accept(List<Device>? samples, long now, HashSet<string>? lostLinks = null)
         {
             var unique = new Dictionary<string, Device>(StringComparer.Ordinal);
-            foreach (Device d in samples)
+            foreach (Device sample in samples ?? Unconfirmed())
+            {
+                var d = FilterBluetoothSample(sample);
                 if (!unique.TryGetValue(d.Id, out var other) || Rank(d) > Rank(other) ||
                     (Rank(d) == Rank(other) && d.ObservedAt.HasValue &&
                      (!other.ObservedAt.HasValue || d.ObservedAt > other.ObservedAt)))
                     unique[d.Id] = d;
+            }
 
             bool retry = unique.Values.Any(d => d.Connection != LinkState.Disconnected && d.Percent == null);
             foreach (Device previous in Rows)
@@ -130,6 +135,8 @@ internal sealed class DeviceMonitor
                     { Connection = LinkState.Disconnected, Percent = null, Charging = null, ObservedAt = null, Stale = false });
             }
             Rows = unique.Values.OrderByDescending(d => d.Connection != LinkState.Disconnected).Take(128).ToArray();
+            if (samples != null) RecordBluetoothDisconnects(unique.Count > Rows.Length);
+
             _failures = retry ? Math.Min(6, _failures + 1) : 0;
             int seconds = _failures switch
             {
@@ -137,6 +144,33 @@ internal sealed class DeviceMonitor
                 _ => Rows.Any(d => d.Connection != LinkState.Disconnected) ? 60 : 300
             };
             Due = now + seconds * 1000L;
+        }
+
+        // Windows can report a connected HFP endpoint with a previous session's battery.
+        // Filter before ranking and retry selection, even after a newer reading was accepted.
+        private Device FilterBluetoothSample(Device d)
+        {
+            if (d.Transport != Transport.Bluetooth || !d.Percent.HasValue ||
+                _bluetoothDisconnects?.TryGetValue(d.Id, out var cutoff) != true || d.ObservedAt > cutoff)
+                return d;
+
+            return d with { Percent = null, Charging = null, ObservedAt = null, Stale = false };
+        }
+
+        private void RecordBluetoothDisconnects(bool truncated)
+        {
+            DateTimeOffset? disconnectedAt = null;
+            foreach (var d in Rows)
+            {
+                if (d.Transport != Transport.Bluetooth || d.Connection != LinkState.Disconnected) continue;
+                _bluetoothDisconnects ??= new(StringComparer.Ordinal);
+                _bluetoothDisconnects[d.Id] = disconnectedAt ??= (clock ?? TimeProvider.System).GetUtcNow();
+            }
+
+            if (!truncated || _bluetoothDisconnects == null) return;
+            var retained = Rows.Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (string id in _bluetoothDisconnects.Keys)
+                if (!retained.Contains(id)) _bluetoothDisconnects.Remove(id);
         }
 
         private static int Rank(Device d) => d.Connection switch

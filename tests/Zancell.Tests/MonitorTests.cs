@@ -9,6 +9,11 @@ public sealed class MonitorTests
         LinkState.Connected, 40, false, DateTimeOffset.UnixEpoch);
     private static readonly Device Buds = new("headset", "H", DeviceKind.Headphones, Transport.Bluetooth,
         LinkState.Connected, 10);
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch.AddDays(1);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
 
     [Fact]
     public void MultiplePathsMergeOnlyByStableIdAndPreferTheMostRecentValidReading()
@@ -30,7 +35,7 @@ public sealed class MonitorTests
         long time = source.Due;
         foreach (int delay in new[] { 5, 15, 30, 60, 120, 300, 300 })
         {
-            source.Accept(source.Unconfirmed(), time);
+            source.Accept(null, time);
             var previous = Assert.Single(source.Rows);
             Assert.True(previous.Stale);
             Assert.Equal<byte?>(40, previous.Percent);
@@ -41,13 +46,134 @@ public sealed class MonitorTests
         }
         source.Accept([], time);
         Assert.Equal(LinkState.Disconnected, Assert.Single(source.Rows).Connection);
-        source.Accept(source.Unconfirmed(), time);
+        source.Accept(null, time);
         Assert.Equal(LinkState.Disconnected, Assert.Single(source.Rows).Connection);
         source.Accept([Mouse with { Percent = null }], time);
         Assert.Null(Assert.Single(source.Rows).Percent);
         source.Accept([Mouse with { Percent = 0 }], time);
         Assert.Equal<byte?>(0, Assert.Single(source.Rows).Percent);
         Assert.Equal(time + 60000, source.Due);
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(50)]
+    [InlineData(0)]
+    public void BluetoothReconnectWaitsForANewSampleEvenWhenTheLevelIsUnchanged(int level)
+    {
+        var clock = new Clock();
+        var source = new DeviceMonitor.Source(clock);
+        var before = Buds with { Percent = 50, ObservedAt = clock.Now.AddSeconds(-2) };
+        var other = before with { Id = "second", Percent = 80 };
+        source.Accept([before, other], 0);
+        source.Accept([before with { Connection = LinkState.Disconnected }, other], 2000);
+        Assert.Null(source.Rows.Single(d => d.Id == before.Id).ObservedAt);
+
+        source.Reset();
+        clock.Now = clock.Now.AddSeconds(40);
+        source.Accept([before with { Charging = true }, other], 42000);
+        var pending = source.Rows.Single(d => d.Id == before.Id);
+        Assert.Equal(before with { Percent = null, ObservedAt = null }, pending);
+        Assert.Equal(other, source.Rows.Single(d => d.Id == other.Id));
+        Assert.Equal(47000, source.Due);
+
+        var fresh = before with { Percent = (byte)level, ObservedAt = clock.Now.AddSeconds(1) };
+        clock.Now = clock.Now.AddSeconds(5);
+        source.Accept([before, fresh, other], source.Due);
+        Assert.Equal(fresh, source.Rows.Single(d => d.Id == before.Id));
+        Assert.Equal(107000, source.Due);
+    }
+
+    [Fact]
+    public void MissingBluetoothDeviceDoesNotRecoverOldReadingsAcrossRetries()
+    {
+        var clock = new Clock();
+        var source = new DeviceMonitor.Source(clock);
+        var before = Buds with { ObservedAt = clock.Now.AddMinutes(-2) };
+        source.Accept([before], 0);
+        source.Accept([], 1000);
+        source.Accept([], 2000);
+        source.Accept([before with { Percent = null, ObservedAt = null }], 3000);
+        Assert.Equal(8000, source.Due);
+        source.Accept(null, source.Due);
+        Assert.Equal(23000, source.Due);
+        source.Accept([before with { Connection = LinkState.Unknown, Stale = true }], source.Due);
+        Assert.Null(Assert.Single(source.Rows).Percent);
+        Assert.Equal(53000, source.Due);
+
+        source.Reset();
+        source.Accept([before with { ObservedAt = null, Stale = true }], 54000);
+        Assert.Null(Assert.Single(source.Rows).Percent);
+        Assert.Equal(59000, source.Due);
+        source.Accept([before with { ObservedAt = before.ObservedAt?.AddSeconds(-1) }], source.Due);
+        Assert.Null(Assert.Single(source.Rows).Percent);
+        Assert.Equal(74000, source.Due);
+    }
+
+    [Fact]
+    public void AnotherDisconnectWhileWaitingInvalidatesSamplesFromTheShortConnection()
+    {
+        var clock = new Clock();
+        var source = new DeviceMonitor.Source(clock);
+        var offline = Buds with { Connection = LinkState.Disconnected, Percent = null };
+        source.Accept([offline], 0);
+        source.Accept([Buds with { ObservedAt = clock.Now }], 1000);
+        Assert.Null(Assert.Single(source.Rows).Percent);
+
+        var delayed = Buds with { ObservedAt = clock.Now.AddSeconds(2) };
+        clock.Now = clock.Now.AddSeconds(3);
+        source.Accept([offline], 3000);
+        source.Accept([delayed], 4000);
+        Assert.Null(Assert.Single(source.Rows).Percent);
+        Assert.Equal(9000, source.Due);
+
+        var fresh = Buds with { ObservedAt = clock.Now.AddSeconds(1) };
+        source.Accept([fresh], source.Due);
+        Assert.Equal(fresh, Assert.Single(source.Rows));
+        source.Accept([delayed], source.Due);
+        Assert.Equal(fresh with { Stale = true }, Assert.Single(source.Rows));
+    }
+
+    [Fact]
+    public void RepeatedConfirmedDisconnectsExcludeLaterCachedReadingsEvenIfTheBriefConnectionWasMissed()
+    {
+        var clock = new Clock();
+        var source = new DeviceMonitor.Source(clock);
+        var offline = Buds with { Connection = LinkState.Disconnected, Percent = null };
+        source.Accept([offline], 0);
+        var cached = Buds with { ObservedAt = clock.Now.AddSeconds(1) };
+        clock.Now = clock.Now.AddSeconds(2);
+        source.Accept([offline], 2000);
+        source.Accept([cached], 3000);
+        Assert.Null(Assert.Single(source.Rows).Percent);
+        Assert.Equal(8000, source.Due);
+    }
+
+    [Fact]
+    public void AnEnumerationErrorCannotMoveTheLastConfirmedBluetoothDisconnect()
+    {
+        var clock = new Clock();
+        var source = new DeviceMonitor.Source(clock);
+        source.Accept([Buds with { Connection = LinkState.Disconnected, Percent = null }], 0);
+        var fresh = Buds with { ObservedAt = clock.Now.AddSeconds(1) };
+        clock.Now = clock.Now.AddSeconds(2);
+        source.Accept(null, 2000);
+        source.Accept([fresh], 3000);
+        Assert.Equal(fresh, Assert.Single(source.Rows));
+    }
+
+    [Fact]
+    public void AContinuouslyConnectedBluetoothDeviceCanReuseItsSampleAfterAnError()
+    {
+        var source = new DeviceMonitor.Source();
+        var reading = Buds with { ObservedAt = DateTimeOffset.UnixEpoch };
+        source.Accept([reading], 0);
+        source.Accept(null, 1000);
+        Assert.True(Assert.Single(source.Rows).Stale);
+        source.Reset();
+        source.Accept([reading], 2000);
+        Assert.Equal(reading, Assert.Single(source.Rows));
+        Assert.Equal(62000, source.Due);
     }
 
     [Fact]

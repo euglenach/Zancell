@@ -38,9 +38,11 @@ internal static unsafe partial class BluetoothAudio
                 var link = BluetoothGetDeviceInfo(0, ref info) == 0
                     ? (info.Connected != 0 ? LinkState.Connected : LinkState.Disconnected)
                     : LinkState.Unknown;
-                byte? level = Read<byte>(hfp, Battery, 3);
-                if (level > 100 || link == LinkState.Disconnected) level = null;
-                var fileTime = Read<long>(hfp, BatteryTime, 16);
+                // Read the timestamp first so an update between the two reads cannot
+                // make an already-read, cached level look like a new measurement.
+                var fileTime = link == LinkState.Disconnected ? null : Read<long>(hfp, BatteryTime, 16);
+                byte? level = link == LinkState.Disconnected ? null : Read<byte>(hfp, Battery, 3);
+                if (level > 100) level = null;
                 DateTimeOffset? stamp = level.HasValue && fileTime is > 0 and < 2650467743999999999
                     ? DateTimeOffset.FromFileTime(fileTime.Value).ToUniversalTime() : null;
                 devices.Add(new(StableId("bt", address.ToUpperInvariant()), name, DeviceKind.Headphones,

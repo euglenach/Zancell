@@ -1,0 +1,13 @@
+/AGENTS.md
+/ARCHITECTURE.md
+/DESIGN.md
+/ROADMAP.md
+REQUIREMENTS.md
+
+**/bin/
+**/obj/
+/.vs/
+/.idea/
+/artifacts/
+*.user
+*.suo

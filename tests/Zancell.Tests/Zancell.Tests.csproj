@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Zancell.Core/Zancell.Core.csproj" />
+    <ProjectReference Include="../../src/Zancell.Windows/Zancell.Windows.csproj" />
+    <ProjectReference Include="../../src/Zancell.Agent/Zancell.Agent.csproj" />
+    <ProjectReference Include="../../src/Zancell.Settings/Zancell.Settings.csproj" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
+    <Using Include="Xunit" />
+    <None Include="../../src/Zancell.Core/Localization/*.resx" Link="Resources/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

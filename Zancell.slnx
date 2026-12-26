@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Zancell.Core/Zancell.Core.csproj" />
+    <Project Path="src/Zancell.Windows/Zancell.Windows.csproj" />
+    <Project Path="src/Zancell.Agent/Zancell.Agent.csproj" />
+    <Project Path="src/Zancell.Settings/Zancell.Settings.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Zancell.Tests/Zancell.Tests.csproj" />
+  </Folder>
+</Solution>

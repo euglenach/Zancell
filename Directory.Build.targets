@@ -1,0 +1,12 @@
+<Project>
+  <!-- Referenced-project satellites can reach Publish without the resources asset type.
+       Provide it before ILCompiler collects its satellite inputs. -->
+  <Target Name="IncludeCoreTranslationsInNativeImage"
+          BeforeTargets="_ComputeIlcCompileInputs" Condition="'$(PublishAot)' == 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'Zancell.Core.resources.dll'">
+        <AssetType>resources</AssetType>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+</Project>

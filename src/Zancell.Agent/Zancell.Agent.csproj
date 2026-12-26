@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Zancell.Core/Zancell.Core.csproj" />
+    <ProjectReference Include="../Zancell.Windows/Zancell.Windows.csproj" />
+    <PackageReference Include="Velopack" />
+    <InternalsVisibleTo Include="Zancell.Tests" />
+  </ItemGroup>
+</Project>

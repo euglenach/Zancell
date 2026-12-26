@@ -8,6 +8,24 @@ namespace Zancell.Tests;
 
 public sealed class PipeTests
 {
+    private static async Task ConnectAsync(NamedPipeClientStream pipe, CancellationToken token)
+    {
+        // ConnectAsync blocks a pool worker while the previous client disconnects. In these
+        // in-process tests the Agent needs that same pool to reopen its single pipe instance.
+        await Task.Factory.StartNew(() => pipe.Connect(3000), token,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Assert.True(LocalPipe.IsLocalServer(pipe));
+    }
+
+    private static async Task<Message> ReadInitialSnapshotAsync(NamedPipeClientStream pipe, CancellationToken token)
+    {
+        await ConnectAsync(pipe, token);
+        await Protocol.WriteAsync(pipe, Message.Hello, token);
+        var snapshot = await Protocol.ReadAsync(pipe, token);
+        Assert.Equal(MessageType.Snapshot, snapshot.Type);
+        return snapshot;
+    }
+
     [Fact]
     public async Task DeviceRequestsUseTheLastStartupClickThenNavigateWithoutReplayingOnReconnect()
     {
@@ -21,21 +39,13 @@ public sealed class PipeTests
         agent.Update([a, b]);
         var server = agent.ListenAsync(name, token);
 
-        async Task<Message> Snapshot(NamedPipeClientStream pipe)
-        {
-            await pipe.ConnectAsync(3000, token);
-            await Protocol.WriteAsync(pipe, Message.Hello, token);
-            return await Protocol.ReadAsync(pipe, token);
-        }
-
         try
         {
             agent.RequestDevice(a.Id);
             agent.RequestDevice(b.Id);
             using (var first = LocalPipe.Client(name))
             {
-                var initial = await Snapshot(first);
-                Assert.Equal(MessageType.Snapshot, initial.Type);
+                var initial = await ReadInitialSnapshotAsync(first, token);
                 Assert.Equal(b.Id, initial.DeviceId);
                 agent.RequestDevice(a.Id);
                 var request = await Protocol.ReadAsync(first, token);
@@ -45,7 +55,7 @@ public sealed class PipeTests
                 Assert.Null(request.Devices);
             }
             using var second = LocalPipe.Client(name);
-            var reopened = await Snapshot(second);
+            var reopened = await ReadInitialSnapshotAsync(second, token);
             Assert.Null(reopened.DeviceId);
             Assert.Equal(0, reopened.Revision);
             Assert.Empty(directory.EnumerateFiles());
@@ -74,14 +84,6 @@ public sealed class PipeTests
         var queue = new Queue<Message>();
         model.Send = queue.Enqueue;
 
-        async Task Sync(NamedPipeClientStream pipe)
-        {
-            await pipe.ConnectAsync(3000, token);
-            Assert.True(LocalPipe.IsLocalServer(pipe));
-            await Protocol.WriteAsync(pipe, Message.Hello, token);
-            model.Receive(await Protocol.ReadAsync(pipe, token));
-        }
-
         async Task Save(NamedPipeClientStream pipe)
         {
             await Protocol.WriteAsync(pipe, queue.Dequeue(), token);
@@ -93,7 +95,7 @@ public sealed class PipeTests
             agent.Update([mouse]);
             using (var first = LocalPipe.Client(name))
             {
-                await Sync(first);
+                model.Receive(await ReadInitialSnapshotAsync(first, token));
                 model.Edit(model.Draft with
                     { Language = "en", Devices = [new(mouse.Id) { Name = "保護する名前" }] });
                 await Save(first);
@@ -123,7 +125,7 @@ public sealed class PipeTests
             agent.Update([mouse with { Percent = 38 }]);
             using (var second = LocalPipe.Client(name))
             {
-                await Sync(second);
+                model.Receive(await ReadInitialSnapshotAsync(second, token));
                 Assert.Equal(2, model.Revision);
                 Assert.Equal("ja", model.Text.Language);
                 Assert.Equal<byte?>(38, Assert.Single(model.Devices).Percent);
@@ -158,31 +160,16 @@ public sealed class PipeTests
         var original = new Device("sample", "イヤホン", DeviceKind.Headphones, Transport.Bluetooth, LinkState.Connected, 0);
         var accepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        async Task Connect(NamedPipeClientStream pipe)
-        {
-            await pipe.ConnectAsync(3000, token);
-            Assert.True(LocalPipe.IsLocalServer(pipe));
-        }
-
-        async Task<Message> Snapshot(NamedPipeClientStream pipe)
-        {
-            await Connect(pipe);
-            await Protocol.WriteAsync(pipe, Message.Hello, token);
-            var reply = await Protocol.ReadAsync(pipe, token);
-            Assert.Equal(MessageType.Snapshot, reply.Type);
-            return reply;
-        }
-
         try
         {
             using (var truncated = LocalPipe.Client(name))
             {
-                await Connect(truncated);
+                await ConnectAsync(truncated, token);
                 await truncated.WriteAsync(new byte[] { 9, 0, 0, 0, 1 }, token);
             }
             using (var wrongVersion = LocalPipe.Client(name))
             {
-                await Connect(wrongVersion);
+                await ConnectAsync(wrongVersion, token);
                 await Protocol.WriteAsync(wrongVersion, new(MessageType.GetSnapshot)
                     { ProtocolVersion = Message.Version + 1 }, token);
                 Assert.Equal(Problem.Incompatible, (await Protocol.ReadAsync(wrongVersion, token)).Error);
@@ -191,7 +178,7 @@ public sealed class PipeTests
             agent.Update([original]);
             using (var first = LocalPipe.Client(name))
             {
-                var before = await Snapshot(first);
+                var before = await ReadInitialSnapshotAsync(first, token);
                 Assert.Equal(original, Assert.Single(before.Devices!));
                 var changed = original with { Percent = null, Connection = LinkState.Disconnected };
                 agent.Update([changed]);
@@ -213,7 +200,7 @@ public sealed class PipeTests
 
             using (var second = LocalPipe.Client(name))
             {
-                var latest = await Snapshot(second);
+                var latest = await ReadInitialSnapshotAsync(second, token);
                 Assert.Equal(1, latest.Revision);
                 Assert.Equal("ja", latest.Language);
                 Assert.Equal("日本語 A", Assert.Single(latest.Settings!.Devices).Name);

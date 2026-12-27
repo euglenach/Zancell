@@ -62,7 +62,7 @@
   <data name="Taskbar" xml:space="preserve"><value>タスクバー</value></data>
   <data name="Tray" xml:space="preserve"><value>通知領域</value></data>
   <data name="ShowTaskbarBattery" xml:space="preserve"><value>タスクバーにバッテリー残量を表示する</value></data>
-  <data name="TrayHint" xml:space="preserve"><value>通知領域の「Z」をクリックすると残量を確認できます。</value></data>
+  <data name="TrayHint" xml:space="preserve"><value>通知領域の Zancell アイコンから残量を確認できます。</value></data>
   <data name="AutoHint" xml:space="preserve"><value>メイン画面のタスクバーに空きがあるときに表示します。</value></data>
   <data name="EnabledDevices" xml:space="preserve"><value>{1} 台中 {0} 台を表示</value></data>
   <data name="Connecting" xml:space="preserve"><value>接続中…</value></data>

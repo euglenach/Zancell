@@ -155,7 +155,7 @@ public sealed class LayoutTests
             Assert.Contains(view.Controls, c => c.Key == "right");
             Choose("nav-1");
             Choose("nav-3");
-            Assert.Equal(["nav-0", "nav-1", "nav-3"],
+            Assert.Equal(["nav-3", "nav-0", "nav-1"],
                 view.Controls.Where(c => c.Key.StartsWith("nav-", StringComparison.Ordinal)).Select(c => c.Key));
             Assert.True(Assert.Single(view.Controls, c => c.Key == "show-taskbar").Checked);
             Assert.Contains(view.Controls, c => c.Key == "lang-0");
@@ -228,6 +228,58 @@ public sealed class LayoutTests
         Render();
         Assert.False(Find("show-taskbar").Checked);
         Assert.DoesNotContain(view.Controls, c => c.Key == "retry");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AppIconFramesWorkForBothWindowsAndSkia(bool light)
+    {
+        foreach (int size in new[] { 16, 20, 24, 32, 40, 48, 64, 128, 256 })
+        {
+            using var icon = new AppIcon(light, size);
+            Assert.NotEqual(0, icon.Handle);
+            using var bitmap = SkiaSharp.SKBitmap.Decode(AppIcon.ReadPng(light, size));
+            Assert.Equal(size, bitmap.Width);
+            Assert.Equal(size, bitmap.Height);
+            Assert.Equal(0, bitmap.GetPixel(0, 0).Alpha);
+        }
+        Assert.Equal(AppIcon.ReadPng(light, 32), AppIcon.ReadPng(light, 28));
+        Assert.NotEqual(AppIcon.ReadPng(!light, 16), AppIcon.ReadPng(light, 16));
+    }
+
+    [Fact]
+    public void ResizingSettingsDoesNotEraseOwnerDrawnButtonsBeforePainting()
+    {
+        var model = new SettingsModel();
+        model.Receive(new(MessageType.Snapshot)
+        {
+            Settings = new() { Theme = Theme.Dark }, Language = "en", Devices = Examples
+        });
+        using var window = new SettingsWindow(model, demo: true, benchmark: true);
+        window.Show();
+        uint dpi = Native.GetDpiForWindow(window.Handle);
+        nint button = Native.FindWindowExW(window.Handle, 0, "BUTTON", model.Text[nameof(Core.Localization.Strings.General)]);
+        Assert.NotEqual(0, button);
+        Assert.NotEqual(0, Native.GetClientRect(button, out var wide));
+        Assert.NotEqual(0, Native.SetWindowPos(window.Handle, 0, WindowMetrics.OffscreenX, 100,
+            Native.Px(720, dpi), Native.Px(540, dpi), Native.NoFocus | Native.NoZOrder));
+        // Simulate the synchronous paint in the sizing loop, before posted messages run.
+        Native.SendMessageW(window.Handle, 0x0f);
+        Assert.NotEqual(0, Native.GetClientRect(button, out var bounds));
+        Assert.True(bounds.Width < wide.Width);
+        using var pixels = new Dib(bounds.Width, bounds.Height);
+        const uint previous = 0xff123456;
+        pixels.Buffer.Fill(previous);
+
+        // Windows can erase a child in a separate pass before WM_DRAWITEM during a resize.
+        Native.SendMessageW(button, 0x14, (nuint)pixels.Dc); // WM_ERASEBKGND
+        Native.GdiFlush();
+        Assert.False(pixels.Buffer.ContainsAnyExcept(previous));
+        Native.SendMessageW(button, 0x318, (nuint)pixels.Dc, 4); // WM_PRINTCLIENT, PRF_CLIENT
+        Native.GdiFlush();
+        Assert.False(pixels.Buffer.Contains(previous));
+        Assert.True(pixels.Buffer.ContainsAnyExcept(pixels.Buffer[0]));
     }
 
     [Fact]

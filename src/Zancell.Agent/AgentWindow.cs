@@ -73,7 +73,7 @@ internal sealed class AgentWindow : Window, IDisposable
         bool light = Appearance.Light(Theme.System, true);
         _all = Indicator.Arrange(devices, settings, false);
         var rows = Indicator.Arrange(devices, settings, true);
-        if (!_tray.Refresh(_all, reset)) SetTimer(Handle, TrayTimer, 3000, 0);
+        if (!_tray.Refresh(_all, light, reset)) SetTimer(Handle, TrayTimer, 3000, 0);
         _auto = settings.Placement != Placement.Tray && rows.Length > 0;
         bool paint = reset || languageChanged || light != _light || !_visible.AsSpan().SequenceEqual(rows);
         _light = light;

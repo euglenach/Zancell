@@ -22,6 +22,7 @@ internal sealed unsafe partial class SettingsWindow : Window, IDisposable
     private Theme _theme;
     private uint _dpi;
     private nint _brush, _font;
+    private AppIcon? _captionIcon, _taskbarIcon;
     private string? _title, _editId;
     private readonly Dictionary<nint, Control> _buttons = [];
     private readonly Dictionary<nint, ControlProvider> _providers = [];
@@ -101,6 +102,8 @@ internal sealed unsafe partial class SettingsWindow : Window, IDisposable
         _theme = _model.Draft.Theme;
         _light = Appearance.Light(_theme);
         _view.TaskbarLight = Appearance.Light(Theme.System, taskbar: true);
+        SetIcon(ref _captionIcon, _light, 16, 0);
+        SetIcon(ref _taskbarIcon, _view.TaskbarLight, 32, 1);
         _palette = Palette.Create(_light, Appearance.HighContrast);
         if (_brush != 0) DeleteObject(_brush);
         _brush = CreateSolidBrush(ColorRef(_palette.Field));
@@ -109,6 +112,16 @@ internal sealed unsafe partial class SettingsWindow : Window, IDisposable
         int caption = (int)ColorRef(_palette.Background), captionText = (int)ColorRef(_palette.Ink);
         DwmSetWindowAttribute(Handle, 35, in caption, 4);
         DwmSetWindowAttribute(Handle, 36, in captionText, 4);
+    }
+
+    private void SetIcon(ref AppIcon? icon, bool light, int dip, nuint kind)
+    {
+        int size = Px(dip, _dpi);
+        if (icon?.Light == light && icon.Size == size) return;
+        var next = new AppIcon(light, size);
+        SendMessageW(Handle, 0x80, kind, next.Handle); // WM_SETICON
+        icon?.Dispose();
+        icon = next;
     }
 
     private static uint ColorRef(SKColor color) => (uint)(color.Red | color.Green << 8 | color.Blue << 16);
@@ -167,13 +180,18 @@ internal sealed unsafe partial class SettingsWindow : Window, IDisposable
                 if (h == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
                 _handles[control.Key] = h;
                 _providers[h] = new ControlProvider(h, control.Key, control.Edit, control.Checked.HasValue);
-                SetWindowSubclass(h, &ControlProc, 1, 0);
+                SetWindowSubclass(h, &ControlProc, 1, control.Edit ? 0u : 1u);
             }
             else
             {
                 var prior = _buttons[h];
                 if (prior.Bounds != b)
-                    SetWindowPos(h, 0, x, y, width, height, NoZOrder | NoFocus);
+                {
+                    // The parent and all buttons are invalidated together after layout.
+                    // Don't copy or repaint a button using its previous Skia coordinates.
+                    const uint noRedraw = 0x0008;
+                    SetWindowPos(h, 0, x, y, width, height, NoZOrder | NoFocus | (control.Edit ? 0 : noRedraw));
+                }
                 if (!control.Edit && prior.Title != control.Title) SetWindowTextW(h, control.Title);
             }
             _buttons[h] = control;
@@ -320,6 +338,7 @@ internal sealed unsafe partial class SettingsWindow : Window, IDisposable
                 Refresh(); return 0;
             case DpiChanged:
                 _dpi = (uint)(w & 0xffff);
+                _needsTheme = true;
                 if (_font != 0) { DeleteObject(_font); _font = 0; }
                 var bounds = *(Rect*)l;
                 SetWindowPos(Handle, 0, bounds.Left, bounds.Top, bounds.Width, bounds.Height, NoZOrder | NoFocus);
@@ -331,6 +350,8 @@ internal sealed unsafe partial class SettingsWindow : Window, IDisposable
                 return 0;
             case 0x14: return 1;
             case 0xf: // WM_PAINT
+                // During a sizing loop Windows can paint before the posted DrawFrame.
+                if (_controlsPending && !_drawing) Render();
                 var dc = BeginPaint(Handle, out var info);
                 if (_frame != null)
                 {
@@ -403,6 +424,8 @@ internal sealed unsafe partial class SettingsWindow : Window, IDisposable
         if (Handle != 0) DestroyWindow(Handle);
         _frame?.Dispose();
         _view.Dispose();
+        _captionIcon?.Dispose();
+        _taskbarIcon?.Dispose();
         if (_brush != 0) DeleteObject(_brush);
         if (_font != 0) DeleteObject(_font);
         foreach (var provider in _providers.Values) provider.Detach();
@@ -412,8 +435,11 @@ internal sealed unsafe partial class SettingsWindow : Window, IDisposable
     private static SettingsWindow? _owner;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvStdcall)])]
-    private static nint ControlProc(nint window, uint msg, nuint w, nint l, nuint id, nuint param)
+    private static nint ControlProc(nint window, uint msg, nuint w, nint l, nuint id, nuint ownerDrawn)
     {
+        // BS_OWNERDRAW still erases with COLOR_BTNFACE before WM_DRAWITEM. The
+        // Skia blit covers the entire button, including its rounded corners.
+        if (msg == 0x14 && ownerDrawn != 0) return 1; // WM_ERASEBKGND
         if (_owner is { } owner)
         {
             if (msg == Destroy && owner._providers.Remove(window, out var removed))

@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Zancell.Core/Zancell.Core.csproj" />
+    <EmbeddedResource Include="../Zancell.ico;../Zancell.OnLight.ico" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

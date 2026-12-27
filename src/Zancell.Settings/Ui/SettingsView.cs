@@ -14,9 +14,9 @@ internal sealed partial class SettingsView(SettingsModel model) : IDisposable
     // Keep automation IDs stable when a page is removed or reordered.
     private static readonly (Tab Page, Glyph Icon, string Id, string Label)[] Navigation =
     [
+        (Tab.General, Glyph.General, "nav-3", nameof(Strings.General)),
         (Tab.Devices, Glyph.Devices, "nav-0", nameof(Strings.Devices)),
-        (Tab.Appearance, Glyph.Appearance, "nav-1", nameof(Strings.Appearance)),
-        (Tab.General, Glyph.General, "nav-3", nameof(Strings.General))
+        (Tab.Appearance, Glyph.Appearance, "nav-1", nameof(Strings.Appearance))
     ];
     private Tab _page;
     private bool _details, _revealSelection;
@@ -118,8 +118,7 @@ internal sealed partial class SettingsView(SettingsModel model) : IDisposable
     {
         _p.Box(0, 0, _sidebar, _p.Height, C.Background);
         _p.Line(_sidebar, 0, _sidebar, _p.Height, C.Edge);
-        _p.Box(17, 21, 32, 32, C.Accent, 10);
-        _p.Text(T[nameof(Strings.AppName)][..1], 17, 36, 32, C.Background, 21, true, SKTextAlign.Center);
+        _p.Logo(R(17, 21, 32, 32), IsLight);
         bool compact = _sidebar < 100;
         if (!compact) _p.Text(T[nameof(Strings.AppName)], 60, 36, _sidebar - 68, C.Ink, 19, true);
 

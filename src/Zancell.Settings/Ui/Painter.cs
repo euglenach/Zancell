@@ -31,6 +31,8 @@ internal sealed class Painter : IDisposable
     private readonly Dictionary<Glyph, SKPath> _icons = [];
     private readonly Dictionary<(string, bool), SKTypeface> _typefaces = [];
     private readonly Dictionary<(string, bool, float), SKFont> _fonts = [];
+    private SKImage? _logo;
+    private (bool Light, int Size) _logoKey;
     private SKCanvas _canvas = null!;
     private float _scale;
     public Palette Colors { get; private set; } = Palette.Create(false, false);
@@ -71,6 +73,18 @@ internal sealed class Painter : IDisposable
         _canvas.DrawCircle(x, y, radius, Paint(color, stroke));
     public void Clip(SKRect rect) { _canvas.Save(); _canvas.ClipRect(rect); }
     public void Restore() => _canvas.Restore();
+
+    public void Logo(SKRect box, bool light)
+    {
+        int size = (int)Math.Round(box.Width * _scale);
+        if (_logo == null || _logoKey != (light, size))
+        {
+            _logo?.Dispose();
+            _logo = SKImage.FromEncodedData(AppIcon.ReadPng(light, size));
+            _logoKey = (light, size);
+        }
+        _canvas.DrawImage(_logo, box, new SKSamplingOptions(SKFilterMode.Linear), null);
+    }
 
     public void Icon(Glyph glyph, float x, float y, float size, SKColor color)
     {
@@ -174,6 +188,7 @@ internal sealed class Painter : IDisposable
 
     public void Dispose()
     {
+        _logo?.Dispose();
         _paint.Dispose();
         foreach (var path in _icons.Values) path.Dispose();
         foreach (var font in _fonts.Values) font.Dispose();

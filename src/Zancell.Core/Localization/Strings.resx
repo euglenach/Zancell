@@ -62,7 +62,7 @@
   <data name="Taskbar" xml:space="preserve"><value>Taskbar</value></data>
   <data name="Tray" xml:space="preserve"><value>Notification area</value></data>
   <data name="ShowTaskbarBattery" xml:space="preserve"><value>Show battery levels on the taskbar</value></data>
-  <data name="TrayHint" xml:space="preserve"><value>Click the Z icon in the system tray to see battery levels.</value></data>
+  <data name="TrayHint" xml:space="preserve"><value>Click the Zancell tray icon to see battery levels.</value></data>
   <data name="AutoHint" xml:space="preserve"><value>Levels appear when the main taskbar has room.</value></data>
   <data name="EnabledDevices" xml:space="preserve"><value>{0} of {1} shown</value></data>
   <data name="Connecting" xml:space="preserve"><value>Connecting…</value></data>

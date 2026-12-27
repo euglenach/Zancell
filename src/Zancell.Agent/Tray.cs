@@ -12,18 +12,24 @@ internal sealed unsafe partial class Tray(nint owner, LocalizationService text, 
     public const uint Updates = 1, Settings = 2, Exit = 3;
     private bool _registered;
     private IconData _icon;
-    private nint _image;
+    private AppIcon? _image;
 
-    public bool Refresh(Indicator[] rows, bool reset = false)
+    public bool Refresh(Indicator[] rows, bool light, bool reset = false)
     {
         if (reset) _registered = false;
-        if (_image == 0) _image = CreateTrayIcon();
+        int size = Math.Clamp(GetSystemMetrics(49), 16, 64); // SM_CXSMICON
+        if (_image == null || _image.Light != light || _image.Size != size)
+        {
+            var next = new AppIcon(light, size);
+            _image?.Dispose();
+            _image = next;
+        }
         _icon.Size = (uint)sizeof(IconData);
         _icon.Window = owner;
         _icon.Id = 1;
         _icon.Flags = 7;
         _icon.CallbackMessage = Callback;
-        _icon.Icon = _image;
+        _icon.Icon = _image.Handle;
         string tip = string.Join(Environment.NewLine, rows.Where(r => r.Device.Connection != LinkState.Disconnected)
             .Select(Line).Prepend(text[nameof(Strings.AppName)]));
         int count = Math.Min(127, tip.Length);
@@ -74,31 +80,11 @@ internal sealed unsafe partial class Tray(nint owner, LocalizationService text, 
         finally { DestroyMenu(menu); }
     }
 
-    private static nint CreateTrayIcon()
-    {
-        int size = Math.Clamp(GetSystemMetrics(49), 16, 64);
-        using var dib = new Dib(size, size);
-        for (int y = 0; y < size; y++)
-        for (int x = 0; x < size; x++)
-        {
-            float u = (x + 0.5f) / size, v = (y + 0.5f) / size;
-            float dx = Math.Max(0, Math.Abs(u - .5f) - .23f), dy = Math.Max(0, Math.Abs(v - .5f) - .23f);
-            bool mark = u is > .2f and < .8f && v is > .21f and < .79f &&
-                (v < .34f || v > .66f || Math.Abs(1 - u - v) < .095f);
-            dib.Buffer[y * size + x] = dx * dx + dy * dy > .053f ? 0 : mark ? 0xff152747 : 0xff98baff;
-        }
-        var mask = CreateBitmap(size, size, 1, 1, 0);
-        var icon = new IconInfo { IsIcon = 1, Color = GetCurrentObject(dib.Dc, 7), Mask = mask };
-        nint handle = CreateIconIndirect(in icon);
-        DeleteObject(mask);
-        return handle;
-    }
-
     public void Dispose()
     {
         if (_registered) Shell_NotifyIconW(2, ref _icon);
-        if (_image != 0) DestroyIcon(_image);
-        _image = 0;
+        _image?.Dispose();
+        _image = null;
         _registered = false;
     }
 
@@ -119,16 +105,5 @@ internal sealed unsafe partial class Tray(nint owner, LocalizationService text, 
         public nint BalloonIcon;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IconInfo
-    {
-        public int IsIcon, HotX, HotY;
-        public nint Mask, Color;
-    }
-
     [LibraryImport("shell32.dll")] private static partial int Shell_NotifyIconW(uint operation, ref IconData data);
-    [LibraryImport("gdi32.dll")] private static partial nint CreateBitmap(int width, int height, uint planes, uint bpp, nint data);
-    [LibraryImport("gdi32.dll")] private static partial nint GetCurrentObject(nint dc, uint type);
-    [LibraryImport("user32.dll")] private static partial nint CreateIconIndirect(in IconInfo data);
-    [LibraryImport("user32.dll")] private static partial int DestroyIcon(nint icon);
 }

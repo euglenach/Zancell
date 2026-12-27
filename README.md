@@ -1,6 +1,8 @@
 # Zancell
 
-Zancell は、イヤホンやマウスのバッテリー残量をタスクバーに並べて表示する Windows 11（x64）用アプリです。
+Zancell は イヤホンやマウスのバッテリー残量をタスクバーに並べて表示する Windows 11（x64）用アプリです。
+
+**[インストーラーをダウンロード](https://github.com/euglenach/Zancell/releases/latest/download/Zancell.App-win-Setup.exe)** ｜ [ポータブル版（ZIP）](https://github.com/euglenach/Zancell/releases/latest/download/Zancell.App-win-Portable.zip) ｜ [配布ページ](https://github.com/euglenach/Zancell/releases)
 
 ![Windows 11 のタスクバーに表示されたヘッドホンの残量 30% とマウスの残量 93%](docs/images/taskbar.png)
 
@@ -11,9 +13,9 @@ Zancell は、イヤホンやマウスのバッテリー残量をタスクバー
 
 ## 使い方
 
-`Zancell.App-win-Setup.exe` でインストールすると、接続中の対応機器の残量が自動で表示されます。ポータブル版は ZIP をすべて展開し、`Zancell.exe` を起動してください。
+`Zancell.App-win-Setup.exe` を実行してインストールしてください。ポータブル版は ZIP をすべて展開し、`Zancell.exe` を起動してください。
 
-初回は Windows に「発行元不明」と表示される場合があります。[公式の配布ページ](https://github.com/euglenach/Zancell/releases)から入手したファイルか確認してください。
+起動すると、接続中の対応機器の残量がタスクバーに表示されます。
 
 - 機器のアイコンや残量（数字・%）を左クリックすると、その機器の設定が開きます。アイコンや色、表示順を変更できます。
 - 残量か通知領域の **Zancell** アイコンを右クリックし、**設定 → 一般** でタスクバーの残量表示をオン・オフできます。
